@@ -1,3 +1,42 @@
+## v1.9.3 (30. november 2026)
+
+### Rettet
+
+- **24.04-maskiner fik tilbudt Ubuntu 26.04 i opdateringsværktøjet.** Ubuntu
+  har åbnet for opgraderingen fra 24.04 til 26.04.1 siden 29. september 2026,
+  og Kubuntu viser en besked om den. En opgradering uden `dtu-upgrade-2604`
+  springer rettelserne over; med et Qt 5-loginskærmstema kan ingen
+  domænebruger logge ind bagefter. Auto Update Setup sætter nu `Prompt=never`
+  i `/etc/update-manager/release-upgrades` på 24.04. `dtu-upgrade-2604` sætter
+  selv `Prompt=lts` igen, når det opgraderer. 26.04 røres ikke.
+
+  **For support:** det gælder kun maskiner hvor Auto Update Setup køres efter
+  opdateringen til v1.9.3. Modulet kan køres igen uden skade. Uden at køre
+  det: `sudo sed -i 's/^Prompt=.*/Prompt=never/' /etc/update-manager/release-upgrades`.
+
+- **`dtu-upgrade-2604` fjernede programmer med `autoremove`.** Konversation
+  og KRDC var anbefalinger fra 24.04's Kubuntu-skrivebord, som 26.04's ikke
+  anbefaler, så oprydningen tog dem. Nu beholdes programmer i menuen, som
+  stadig kan hentes fra en pakkekilde; de markeres som installeret i hånden,
+  så heller ikke den daglige oprydning i Auto Update tager dem senere.
+  Forældede rester fra 24.04, som `ktnef`, fjernes stadig, ellers kan KDE PIM
+  ikke installeres. Rapporten efter genstarten viser hvilke programmer der
+  blev beholdt.
+
+- **Auto Update Setup kunne stoppe med en fejl på en maskine der var bagud
+  med opdateringer.** Genstartede den første opdatering systemd, troede
+  modulet at opdateringen var færdig, mens den stadig kørte. Kontrollen
+  bagefter ramte så pakkesystemets lås, og modulet stoppede med exit 2.
+  Opdateringen kørte færdig i baggrunden, men modulet meldte fejl. Nu venter
+  modulet, til opdateringen er færdig. Fundet ved at køre modulet i en
+  24.04-VM, der var to måneder bagud. Desuden forsvinder meldingen
+  "integer expression expected" fra trin 10.
+
+- **Auto Update Setup meldte altid "Broken dependencies found".** Kontrollen
+  ledte efter en linje, som `apt-get check` ikke skriver, så modulet kørte
+  hver gang `apt-get -f install` og en ekstra fuld opdatering. Nu bruges
+  `apt-get check`'s exitkode, og modulet bliver hurtigere at køre.
+
 ## v1.9.2 (9. oktober 2026)
 
 v1.9.1 blev tagget, men aldrig udgivet: en ny test af PWA-genvejene fejlede i
