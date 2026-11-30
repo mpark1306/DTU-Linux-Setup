@@ -100,6 +100,32 @@ chmod 600 /etc/default/dtu-auto-update
 chown root:root /etc/default/dtu-auto-update
 ok "/etc/default/dtu-auto-update oprettet"
 
+# Udgivelsesskift sker med dtu-upgrade-2604, ikke fra opdateringsværktøjet.
+# Ubuntu har tilbudt 24.04-maskiner 26.04 siden 29. september 2026, og
+# Kubuntus besked om en ny udgave (plasma-distro-release-notifier) spørger
+# /etc/update-manager/release-upgrades. Uden scriptet kan et Qt 5-tema give
+# en loginskærm uden navnefelt, og ingen domænebruger kan logge ind.
+# 24.04's ubuntu-release-upgrader læser ikke release-upgrades.d/, så værdien
+# skal stå i selve filen. dtu-upgrade-2604 sætter Prompt=lts igen, når det
+# selv opgraderer. 26.04 røres ikke: Prompt=lts tilbyder intet før 28.04.1.
+block_release_upgrade_offer() {
+  local f="$1" version="$2"
+  [ "$version" = "24.04" ] || { echo "unchanged (Ubuntu ${version})"; return 0; }
+  [ -f "$f" ] || { echo "unchanged ($f does not exist)"; return 0; }
+  if grep -q '^Prompt=never$' "$f"; then
+    echo "already Prompt=never"
+  elif grep -q '^Prompt=' "$f"; then
+    sed -i 's/^Prompt=.*/Prompt=never/' "$f"
+    echo "set Prompt=never"
+  else
+    # Uden sektionen afviser configparser hele filen.
+    grep -q '^\[DEFAULT\]' "$f" || printf '[DEFAULT]\n' >> "$f"
+    printf 'Prompt=never\n' >> "$f"
+    echo "set Prompt=never"
+  fi
+}
+ok "Offer of a new Ubuntu release: $(block_release_upgrade_offer /etc/update-manager/release-upgrades "${VERSION_ID:-}")"
+
 ###############################################################################
 step 5 "Installerer /usr/local/sbin/dtu-auto-update.sh"
 ###############################################################################

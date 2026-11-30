@@ -298,6 +298,30 @@ check "only in dpkg's status: obsolete, even if an older version is in an archiv
 check "not installed: nothing to keep" "no" "$(dl none)"
 
 echo
+echo "── the offer of a new release (Auto Update Setup) ───────────────"
+AU="$REPO_ROOT/scripts/setup-dtu-auto-update_Version4.sh"
+fn="$(sed -n '/^block_release_upgrade_offer() {/,/^}/p' "$AU")"
+bro() { bash -c "$fn; block_release_upgrade_offer \"\$@\"" _ "$@" 2>&1; }
+RU="$TMP/release-upgrades"
+printf '# Default behavior for the release upgrader.\n\n[DEFAULT]\nPrompt=lts\n' > "$RU"
+has "24.04: the offer is switched off" "set Prompt=never" "$(bro "$RU" 24.04)"
+check "in the file the 24.04 release checker reads" "never" \
+    "$(python3 -c 'import configparser,sys; p=configparser.ConfigParser(); p.read(sys.argv[1]); print(p.get("DEFAULT","Prompt"))' "$RU")"
+has "the comments are kept" "# Default behavior" "$(cat "$RU")"
+has "running it again changes nothing" "already Prompt=never" "$(bro "$RU" 24.04)"
+printf '[DEFAULT]\nPrompt=lts\n' > "$RU"
+has "26.04 is left alone" "unchanged (Ubuntu 26.04)" "$(bro "$RU" 26.04)"
+check "and keeps Prompt=lts" "Prompt=lts" "$(grep '^Prompt' "$RU")"
+has "no file (no release upgrader installed): nothing to switch off" "does not exist" "$(bro "$TMP/nope" 24.04)"
+check "and no file is created" "" "$(ls "$TMP/nope" 2>/dev/null)"
+printf '# only a comment\n' > "$RU"
+bro "$RU" 24.04 >/dev/null
+check "a file without Prompt gets one, in a [DEFAULT] section" "never" \
+    "$(python3 -c 'import configparser,sys; p=configparser.ConfigParser(); p.read(sys.argv[1]); print(p.get("DEFAULT","Prompt"))' "$RU")"
+has "dtu-upgrade-2604 sets Prompt=lts again before it upgrades" "s/^Prompt=.*/Prompt=lts/" \
+    "$(sed -n '/^phase_prepare() {/,/^}/p' "$SCRIPT")"
+
+echo
 echo "─────────────────────────────────────────────────────────────────"
 printf "%d passed, %d failed\n" "$PASS" "$FAIL"
 [[ $FAIL -eq 0 ]]

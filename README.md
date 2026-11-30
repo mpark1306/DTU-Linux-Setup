@@ -389,6 +389,11 @@ Installerer en opdateringsrutine, der kører `apt-get dist-upgrade`,
 en NetworkManager-hook, så en maskine der var slukket eller uden net henter
 det ind, når den kommer online igen.
 
+**På 24.04 slår den tilbuddet om en ny Ubuntu-udgave fra** (`Prompt=never` i
+`/etc/update-manager/release-upgrades`). Opgraderingen til 26.04 sker med
+`dtu-upgrade-2604`, som selv sætter `Prompt=lts` igen, når det opgraderer.
+26.04 røres ikke.
+
 **Den kan genstarte maskinen.** Efterlader opdateringen
 `/run/reboot-required`, planlægges en genstart-prompt til brugeren, og
 accepteres den ikke, genstartes der efter et varsel.
