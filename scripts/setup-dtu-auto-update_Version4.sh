@@ -37,6 +37,25 @@ fail() { echo -e "  ${RED}[ERROR]${NC} $1"; exit 1; }
 # oktober 2026, da apt fejlede i trin 2.
 warn() { echo -e "  ${YELLOW}[WARN]${NC} $1"; }
 
+# wait_for_service UNIT: vent til en oneshot-tjeneste er færdig. "systemctl
+# start" vender tilbage før tiden, hvis opdateringen genstarter systemd
+# ("D-Bus connection terminated"), og så kørte trin 11 dpkg midt i
+# opdateringen, ramte låsen og stoppede modulet. Set 30. november 2026 på en
+# 24.04-maskine der var to måneder bagud.
+wait_for_service() {
+  local unit="$1" state silent=0
+  while :; do
+    state="$(systemctl is-active "$unit" 2>/dev/null)" || true
+    case "$state" in
+      activating|deactivating|reloading|refreshing) silent=0 ;;
+      # systemd svarer ikke, mens det genstarter sig selv
+      "") (( ++silent < 60 )) || return 1 ;;
+      *) return 0 ;;
+    esac
+    sleep 5
+  done
+}
+
 ###############################################################################
 step 1 "Checking the requirements and the distribution"
 ###############################################################################
@@ -562,6 +581,8 @@ step 10 "Running the first update through the service"
 ###############################################################################
 echo "  Starting dtu-auto-update.service (this can take a while)..."
 systemctl start dtu-auto-update.service 2>&1 || true
+wait_for_service dtu-auto-update.service || \
+  warn "systemd did not answer; the update may still be running."
 SVC_RC=$(systemctl show -p ExecMainStatus --value dtu-auto-update.service 2>/dev/null || echo "?")
 LATEST_REPORT="$(ls -t /var/log/dtu-auto-update/report-*.txt 2>/dev/null | head -1)"
 
@@ -569,7 +590,7 @@ if [ -z "$LATEST_REPORT" ]; then
   echo -e "  ${RED}[WARNING]${NC} No report was generated; the service may have failed outright."
   echo "  Tjek: sudo journalctl -u dtu-auto-update.service --no-pager -n 50"
 else
-  REPORT_ERRORS=$(grep -c 'STATUS: FAILED' "$LATEST_REPORT" 2>/dev/null || echo 0)
+  REPORT_ERRORS=$(grep -c 'STATUS: FAILED' "$LATEST_REPORT" 2>/dev/null || true)
   ok "Servicen afsluttet (exit $SVC_RC). Rapport: $LATEST_REPORT"
   if [ "$REPORT_ERRORS" -gt 0 ]; then
     echo -e "  ${RED}[!]${NC} $REPORT_ERRORS error(s) found in the report; trying to fix them in the next step."
@@ -594,7 +615,9 @@ else
 fi
 
 # --- Fix 2: ødelagte afhængigheder ---
-if ! apt-get check 2>&1 | tail -1 | grep -q "^0 "; then
+# Exitkoden, ikke teksten: apt-get check skriver ingen "0 upgraded"-linje, så
+# den gamle test meldte altid fejl og satte en ekstra fuld opdatering i gang.
+if ! apt-get -o DPkg::Lock::Timeout=300 check >/dev/null 2>&1; then
   echo -e "  ${RED}[!]${NC} Broken dependencies found; fixing..."
   apt-get -o DPkg::Lock::Timeout=300 -y -f install 2>&1 | tail -5
   ok "apt-get -f install has run"
@@ -605,14 +628,14 @@ fi
 
 # --- Fix 3: afventende opdateringer ---
 apt-get -o DPkg::Lock::Timeout=300 update -qq 2>/dev/null
-PENDING=$(apt list --upgradable 2>/dev/null | grep -c 'upgradable' || echo 0)
+PENDING=$(apt list --upgradable 2>/dev/null | grep -c 'upgradable' || true)
 if [ "$PENDING" -gt 0 ]; then
   echo -e "  ${RED}[!]${NC} $PENDING packages are still waiting to be updated; running dist-upgrade directly..."
   APT_FIX_OPTS=(-o DPkg::Lock::Timeout=600 -o Dpkg::Options::=--force-confdef -o Dpkg::Options::=--force-confold)
   apt-get "${APT_FIX_OPTS[@]}" -y dist-upgrade 2>&1 | tail -20
   apt-get "${APT_FIX_OPTS[@]}" -y autoremove --purge 2>/dev/null
   # Tjek igen
-  STILL_PENDING=$(apt list --upgradable 2>/dev/null | grep -c 'upgradable' || echo 0)
+  STILL_PENDING=$(apt list --upgradable 2>/dev/null | grep -c 'upgradable' || true)
   if [ "$STILL_PENDING" -gt 0 ]; then
     echo -e "  ${RED}[ADVARSEL]${NC} $STILL_PENDING packages still could not be updated."
     echo "  Possible causes: held-back packages, PPA conflicts, or phased updates."
@@ -639,7 +662,7 @@ fi
 
 # --- Snap ---
 if command -v snap >/dev/null; then
-  SNAP_PENDING=$(snap refresh --list 2>/dev/null | grep -cv '^Name' || echo 0)
+  SNAP_PENDING=$(snap refresh --list 2>/dev/null | grep -cv '^Name' || true)
   if [ "$SNAP_PENDING" -gt 0 ]; then
     echo -e "  ${RED}[!]${NC} $SNAP_PENDING snap-opdateringer afventer - installerer..."
     snap refresh 2>&1 | tail -10
@@ -651,7 +674,7 @@ fi
 
 # --- Firmware ---
 if command -v fwupdmgr >/dev/null; then
-  FW_PENDING=$(fwupdmgr get-updates 2>/dev/null | grep -c 'Update Version' || echo 0)
+  FW_PENDING=$(fwupdmgr get-updates 2>/dev/null | grep -c 'Update Version' || true)
   if [ "$FW_PENDING" -gt 0 ]; then
     echo -e "  ${RED}[!]${NC} $FW_PENDING firmware updates available; installing..."
     fwupdmgr update -y --no-reboot-check 2>&1 | tail -10
@@ -666,6 +689,8 @@ if [ "$NEEDS_RERUN" -eq 1 ]; then
   echo
   echo "  Running the service once more after the repair..."
   systemctl start dtu-auto-update.service 2>&1 || true
+  wait_for_service dtu-auto-update.service || \
+    warn "systemd did not answer; the update may still be running."
   ok "The extra run completed."
 fi
 

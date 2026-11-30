@@ -322,6 +322,33 @@ has "dtu-upgrade-2604 sets Prompt=lts again before it upgrades" "s/^Prompt=.*/Pr
     "$(sed -n '/^phase_prepare() {/,/^}/p' "$SCRIPT")"
 
 echo
+echo "── Auto Update Setup waits for the first update ─────────────────"
+# systemctl start vendte tilbage midt i opdateringen, da systemd genstartede
+# sig selv, og trin 11 ramte dpkg's lås (VM-test 30/11).
+wfs="$(sed -n '/^wait_for_service() {/,/^}/p' "$AU")"
+# wait STATES...: systemctl is-active svarer med én tilstand per kald ("-" = intet svar)
+wait_states() {
+    printf '%s\n' "$@" > "$TMP/states"
+    bash -c "sleep() { :; }
+systemctl() { s=\$(head -1 '$TMP/states'); sed -i 1d '$TMP/states'; echo \"\$s\" >> '$TMP/seen'; [[ \$s == - ]] || echo \"\$s\"; [[ \$s == active ]]; }
+$wfs; wait_for_service x && echo returned || echo gave-up" 2>&1
+}
+: > "$TMP/seen"
+check "waits while the service runs, also through systemd not answering" "returned" \
+    "$(wait_states activating - - activating inactive)"
+check "and asks until the service is done" "5" "$(wc -l < "$TMP/seen")"
+check "a failed update also ends the wait" "returned" "$(wait_states activating failed)"
+mapfile -t silent < <(printf -- '-\n%.0s' {1..60})
+check "gives up if systemd never answers" "gave-up" "$(wait_states "${silent[@]}")"
+has "step 10 waits for the service" "wait_for_service dtu-auto-update.service" \
+    "$(sed -n '/^step 10 /,/^step 11 /p' "$AU")"
+check "no count can come out as two lines (grep -c || echo 0)" "" \
+    "$(grep -nE 'grep -c[^)]*\|\| *echo 0' "$AU")"
+# apt-get check skriver ingen opsummering, så en test på teksten slog altid ud
+check "broken dependencies are judged by apt-get check's exit code, not its text" "" \
+    "$(grep -nE 'apt-get[^|]* check[^|]*\|' "$AU")"
+
+echo
 echo "─────────────────────────────────────────────────────────────────"
 printf "%d passed, %d failed\n" "$PASS" "$FAIL"
 [[ $FAIL -eq 0 ]]
