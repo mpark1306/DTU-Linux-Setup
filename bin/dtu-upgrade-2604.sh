@@ -57,6 +57,10 @@
 #    26.04's Qt 6 greeter. SDDM then shows a fallback with no username
 #    field, and NO DOMAIN USER CAN LOG IN. Disables such a theme before the
 #    reboot, so the distribution's theme applies.
+#  - "apt-get autoremove" would also remove programs that 24.04's
+#    kubuntu-desktop recommended and 26.04's does not (Konversation, KRDC).
+#    Programs in the menu that can still be downloaded are marked as
+#    installed by hand first; obsolete leftovers such as ktnef still go.
 #  - Re-runs the DTU modules the machine has (RDP, login screen, PolicyKit,
 #    Defender, first login, automount), because the upgrade replaces their
 #    files or disables Microsoft's package source.
@@ -136,6 +140,46 @@ pkg_installed() {
 
 pkg_version() {
     dpkg-query -W -f='${Version}' "$1" 2>/dev/null
+}
+
+# Kan den installerede version hentes fra en pakkekilde? En forældet pakke,
+# som 24.04's KF5-ktnef efter opgraderingen, findes kun i dpkg's status.
+pkg_downloadable() {
+    apt-cache policy -- "$1" 2>/dev/null | awk '
+        /^ \*\*\* / { inst = 1; next }
+        inst && /^        / { if ($2 !~ /\/dpkg\/status$/) found = 1; next }
+        inst { exit }
+        END { exit !found }'
+}
+
+# Pakker (fra stdin) der ejer et program i menuen: en .desktop-fil i
+# /usr/share/applications uden NoDisplay=true eller Hidden=true.
+owns_visible_app() {
+    local pkg list f
+    while read -r pkg; do
+        [[ -n "$pkg" ]] || continue
+        for list in "${R}/var/lib/dpkg/info/${pkg%%:*}.list" "${R}/var/lib/dpkg/info/${pkg%%:*}":*.list; do
+            [[ -r "$list" ]] || continue
+            while read -r f; do
+                [[ -r "${R}${f}" ]] || continue
+                grep -qiE '^(NoDisplay|Hidden)[[:space:]]*=[[:space:]]*true' "${R}${f}" && continue
+                echo "${pkg%%:*}"
+                continue 3
+            done < <(grep -E '^/usr/share/applications/[^/]+\.desktop$' "$list")
+        done
+    done
+}
+
+# Fund 6g: programmer som autoremove ville tage. Konversation og KRDC var
+# anbefalinger fra 24.04's kubuntu-desktop, som 26.04's ikke anbefaler, så de
+# står som automatisk installerede uden noget der holder på dem. Kun dem der
+# stadig kan hentes: en forældet rest som ktnef SKAL fjernes, ellers kan KDE
+# PIM ikke installeres (fund 6c).
+programs_to_keep() {
+    local pkg
+    owns_visible_app | sort -u | while read -r pkg; do
+        pkg_downloadable "$pkg" && echo "$pkg"
+    done
 }
 
 dtu_setup_version() {
@@ -795,6 +839,19 @@ phase_reconcile() {
     if [[ "$(state_get HAD_KDEPIM)" == yes ]] && pkg_installed akonadi-backend-mysql; then
         apt-mark manual akonadi-backend-mysql >/dev/null
     fi
+    # Programmer brugeren kan se, bliver (fund 6g). Markeret manuelle, så den
+    # daglige autoremove i Auto Update heller ikke tager dem senere.
+    local keep
+    keep="$(apt-get -s autoremove 2>/dev/null | sed -n 's/^Remv \([^ ]*\).*/\1/p' | programs_to_keep | xargs)"
+    xargs -rn1 <<<"$keep" > "${STATE_DIR}/kept-programs.txt"
+    if [[ -n "$keep" ]]; then
+        # shellcheck disable=SC2086  # én pakke pr. ord
+        if apt-mark manual $keep >/dev/null; then
+            ok "Kept programs that 26.04 no longer installs by default: ${keep}"
+        else
+            warn "Could not mark ${keep} as installed by hand; autoremove may remove them"
+        fi
+    fi
     apt-get -s autoremove 2>/dev/null | sed -n 's/^Remv \([^ ]*\).*/\1/p' > "${STATE_DIR}/autoremoved.txt" || true
     if apt-get -y autoremove; then
         ok "Removed $(wc -l < "${STATE_DIR}/autoremoved.txt") packages nothing needs any more (list: ${STATE_DIR#"${R}"}/autoremoved.txt)"
@@ -944,6 +1001,10 @@ phase_verify() {
         if [[ -s "${STATE_DIR}/disabled-sources.txt" ]]; then
             echo "  - These package sources were switched off by the upgrade; turn on the ones still needed:"
             sed 's/^/      /' "${STATE_DIR}/disabled-sources.txt"
+        fi
+        if [[ -s "${STATE_DIR}/kept-programs.txt" ]]; then
+            echo "  - Kept, although 26.04 no longer installs them by default (remove any that are not used):"
+            sed 's/^/      /' "${STATE_DIR}/kept-programs.txt"
         fi
         echo
         echo "Backup: $(state_get BACKUP_DIR)"

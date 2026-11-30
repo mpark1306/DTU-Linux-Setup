@@ -238,6 +238,65 @@ if (( $(pos 'run_module') < $(pos 'kdepim akonadi-backend-mysql') && $(pos '"$rb
     ok_ "RepairBooth and the modules come before KDE PIM, so a failure there cannot block them"
 else bad_ "RepairBooth and the modules come before KDE PIM"; fi
 
+if (( $(pos 'programs_to_keep') < $(pos 'apt-get -y autoremove') && $(pos 'apt-mark manual \$keep') < $(pos 'apt-get -y autoremove') )); then
+    ok_ "the programs to keep are marked as installed by hand before autoremove (finding 6g)"
+else bad_ "the programs to keep are marked before autoremove"; fi
+
+echo
+echo "── programs autoremove would take (finding 6g) ──────────────────"
+# VM test 2 Oct 2026: autoremove took Konversation and KRDC, recommended by
+# 24.04's kubuntu-desktop and not by 26.04's. ktnef must still go (6c).
+K="$TMP/k"; mkdir -p "$K/var/lib/dpkg/info" "$K/usr/share/applications"
+mkapp() { # mkapp ROOT LISTNAME DESKTOPNAME [EXTRA-LINE]
+    printf '/usr/bin/%s\n/usr/share/applications/%s.desktop\n' "$3" "$3" > "$1/var/lib/dpkg/info/$2.list"
+    printf '[Desktop Entry]\nType=Application\nName=%s\n%b' "$3" "${4:-}" > "$1/usr/share/applications/$3.desktop"
+}
+mkapp "$K" konversation org.kde.konversation
+mkapp "$K" krdc:amd64 org.kde.krdc
+mkapp "$K" ktnef org.kde.ktnef
+mkapp "$K" kde-helper org.kde.helper 'NoDisplay=true\n'
+mkapp "$K" hidden-app hidden 'Hidden=True\n'
+printf '/usr/lib/libfoo.so.1\n' > "$K/var/lib/dpkg/info/libfoo.list"
+printf '/usr/share/applications/gone.desktop\n' > "$K/var/lib/dpkg/info/ghost.list"
+keep="$(lib "$K" 'pkg_downloadable() { [[ $1 != ktnef ]]; }
+    printf "%s\n" libfoo ktnef konversation krdc:amd64 kde-helper hidden-app ghost | programs_to_keep | xargs')"
+check "programs in the menu are kept, the rest goes" "konversation krdc" "$keep"
+lacks "an obsolete program like ktnef is NOT kept: KDE PIM needs it gone (6c)" "ktnef" "$keep"
+check "nothing to remove, nothing to keep" "" "$(lib "$K" 'pkg_downloadable() { return 0; }; programs_to_keep < /dev/null')"
+
+# apt-cache policy, as printed on 26.04 (30 Nov 2026)
+cat > "$TMP/pol-archive" <<'EOF'
+konsole:
+  Installed: 4:25.12.3-0ubuntu1
+  Candidate: 4:25.12.3-0ubuntu1
+  Version table:
+ *** 4:25.12.3-0ubuntu1 500
+        500 http://archive.ubuntu.com/ubuntu resolute/universe amd64 Packages
+        100 /var/lib/dpkg/status
+EOF
+cat > "$TMP/pol-local" <<'EOF'
+ktnef:
+  Installed: 4:23.08.5-0ubuntu1
+  Candidate: 4:23.08.5-0ubuntu1
+  Version table:
+ *** 4:23.08.5-0ubuntu1 100
+        100 /var/lib/dpkg/status
+     4:22.12.3-0ubuntu1 500
+        500 http://archive.ubuntu.com/ubuntu oldrel/universe amd64 Packages
+EOF
+cat > "$TMP/pol-none" <<'EOF'
+konversation:
+  Installed: (none)
+  Candidate: 25.12.3-0ubuntu1
+  Version table:
+     25.12.3-0ubuntu1 500
+        500 http://archive.ubuntu.com/ubuntu resolute/universe amd64 Packages
+EOF
+dl() { lib / "apt-cache() { cat '$TMP/pol-$1'; }; pkg_downloadable x && echo yes || echo no"; }
+check "the installed version is in an archive: downloadable" "yes" "$(dl archive)"
+check "only in dpkg's status: obsolete, even if an older version is in an archive" "no" "$(dl local)"
+check "not installed: nothing to keep" "no" "$(dl none)"
+
 echo
 echo "─────────────────────────────────────────────────────────────────"
 printf "%d passed, %d failed\n" "$PASS" "$FAIL"
