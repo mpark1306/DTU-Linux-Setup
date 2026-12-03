@@ -1,4 +1,7 @@
-## Ikke udgivet endnu
+## v1.9.4 (3. december 2026)
+
+v1.9.3 blev aldrig lagt op på GitHub. Dens rettelser (se nedenfor) er med
+i v1.9.4, så den der opdaterer fra v1.9.2, får begge dele.
 
 ### Ændret
 
