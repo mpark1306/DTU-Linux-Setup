@@ -2,8 +2,8 @@
 ###############################################################################
 # DTU – Ubuntu 24.04 – Module: Printers
 #
-#   Sustain → CUPS FollowMe-kø (MFP-PCL via SMB) + plotter (BYG-PHP03-PCL
-#             direkte via JetDirect)
+#   Sustain → to CUPS FollowMe-køer via SMB på printserveren:
+#             FollowMe-MFP-KM-PCL (A3/A4) og FollowMe-Plot-HPZ9-PCL (plakat)
 #   AIT     → WebPrint desktop webapp (https://webprint.dtu.dk)
 #
 # Env: DTU_DEPARTMENT (sustain|ait)
@@ -143,9 +143,10 @@ if [[ ! -f "$PPD_FILE" ]]; then
   exit 1
 fi
 
-# Plotteren har sin egen PPD. Den bruger ikke Konica-driveren ovenfor: der
-# spooles direkte til enheden, så det er PPD'en her der bestemmer hvad der
-# faktisk kommer ud af printeren — rullestørrelser, medietyper og trimmeren.
+# Plotteren har sin egen PPD. Konica-driveren ovenfor kender hverken
+# rullestørrelser, medietyper eller trimmeren, og serveren sender jobbet
+# videre som det kommer, så det er PPD'en her der bestemmer hvad der kommer
+# ud af plotteren.
 PLOT_PPD_FILE="${SCRIPT_DIR}/../../data/hp-designjet-Z9dr-44in-ps.ppd"
 if [[ ! -f "$PLOT_PPD_FILE" ]]; then
   PLOT_PPD_FILE="/opt/dtu-sustain-setup/data/hp-designjet-Z9dr-44in-ps.ppd"
@@ -227,51 +228,60 @@ chmod 755 /usr/lib/cups/backend/smbspool-auth
 rm -f /usr/lib/cups/backend/smb-auth 2>/dev/null || true
 
 echo "[6/8] Removing old queues..."
-lpadmin -x FollowMe-MFP-PCL 2>/dev/null || true
-# FollowMe-Plot-PS er afløst af BYG-PHP03-PCL. Den fjernes stadig her, så
-# maskiner der har været sat op tidligere ikke står med en kø der peger på en
-# SMB-share der ikke længere bruges.
-lpadmin -x FollowMe-Plot-PS  2>/dev/null || true
-lpadmin -x BYG-PHP03-PCL     2>/dev/null || true
+# Sustain og Construct lukkede de gamle køer i november 2026. FollowMe-MFP-PCL
+# findes ikke længere på printserveren, og BYG-PHP03-PCL sendte direkte til
+# plotteren uden om FollowMe. Begge fjernes, så en maskine der er sat op
+# tidligere ikke står med køer der taber hvert job. FollowMe-Plot-PS er en
+# endnu ældre plotterkø.
+for q in FollowMe-MFP-PCL FollowMe-Plot-PS BYG-PHP03-PCL \
+         FollowMe-MFP-KM-PCL FollowMe-Plot-HPZ9-PCL; do
+  lpadmin -x "$q" 2>/dev/null || true
+done
 
 echo "[7/8] Adding FollowMe printers..."
-lpadmin -p FollowMe-MFP-PCL -E \
-  -v "smbspool-auth://${PRINT_SERVER}/FollowMe-MFP-PCL" \
+lpadmin -p FollowMe-MFP-KM-PCL -E \
+  -v "smbspool-auth://${PRINT_SERVER}/FollowMe-MFP-KM-PCL" \
   -P "$PPD_FILE" \
+  -D "FollowMe A3/A4 (Sustain)" \
+  -L "FollowMe" \
   "${COMMON_DEFAULTS[@]}" \
   -o job-sheets=none,none
+ok "FollowMe-MFP-KM-PCL added."
 
-# ── Storformatplotter ────────────────────────────────────────────────────
+# ── Plakatplotter ────────────────────────────────────────────────────────
 #
-# Denne er ikke en FollowMe-kø. byg-php03 er selve plotteren, ikke en
-# printserver: den har ingen SMB-tjeneste, men lytter på JetDirect (9100).
-# Derfor socket:// og ingen credentials — og derfor heller ingen
-# brugerbaseret afregning som på FollowMe-køerne.
+# Plotteren (HP DesignJet Z9dr 44in) står nu bag FollowMe som de andre
+# printere: samme server, samme credentials, og jobbet frigives med kortet
+# ved plotteren. Serverens egen driver er HP's V4-driver, men køen tager
+# imod PostScript fra Linux, så HP's PS-PPD bruges her.
 #
 # COMMON_DEFAULTS bruges bevidst IKKE her. De er Konica-specifikke
 # (KMDuplex, TextPureBlack, GlossyMode …) og findes ikke i HP'ens PPD;
-# lpadmin ville afvise dem. Den gamle Plot-PS-kø arvede dem alligevel,
-# hvilket den slap af sted med fordi FollowMe-serveren renderede jobbet.
-if [[ -z "${SITE_SUSTAIN_PLOT_SERVER:-}" ]]; then
-  warn "SITE_SUSTAIN_PLOT_SERVER is not set; skipping BYG-PHP03-PCL."
-elif [[ ! -f "$PLOT_PPD_FILE" ]]; then
-  fail "hp-designjet-Z9dr-44in-ps.ppd was not found; cannot create BYG-PHP03-PCL."
+# lpadmin ville afvise dem.
+#
+# HPAutoScaling sættes heller ikke. Et A4-job kom ud som A2 på plotteren,
+# og kun HPAutoScaling=A4 fik det ned på A4. Som standard på køen ville det
+# skalere hver plakat ned til A4. Den der skal printe A4 på plotteren,
+# vælger "Print Document on: A4" i dialogen. orientation-requested må ikke
+# sættes oven i: så kom siden ud i cirka A5.
+if [[ ! -f "$PLOT_PPD_FILE" ]]; then
+  fail "hp-designjet-Z9dr-44in-ps.ppd was not found; cannot create FollowMe-Plot-HPZ9-PCL."
 else
-  lpadmin -p BYG-PHP03-PCL -E \
-    -v "socket://${SITE_SUSTAIN_PLOT_SERVER}:9100" \
+  lpadmin -p FollowMe-Plot-HPZ9-PCL -E \
+    -v "smbspool-auth://${PRINT_SERVER}/FollowMe-Plot-HPZ9-PCL" \
     -P "$PLOT_PPD_FILE" \
-    -D "BYG-PHP03-PCL (HP DesignJet Z9dr 44in)" \
-    -L "BYG" \
+    -D "FollowMe Poster HP Z9 (Sustain)" \
+    -L "FollowMe" \
     -o PageSize=A4 \
     -o job-sheets=none,none
-  ok "BYG-PHP03-PCL added (${SITE_SUSTAIN_PLOT_SERVER}:9100)."
+  ok "FollowMe-Plot-HPZ9-PCL added."
 fi
 
 systemctl restart cups
 
 echo "[8/8] Installing print-manager + test page..."
 apt-get install -y print-manager 2>/dev/null || true
-lp -d FollowMe-MFP-PCL /usr/share/cups/data/testprint >/dev/null || true
+lp -d FollowMe-MFP-KM-PCL /usr/share/cups/data/testprint >/dev/null || true
 
 ok "FollowMe printers configured."
 echo "    Check with: lpstat -W completed | head"

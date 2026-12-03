@@ -662,7 +662,7 @@ WRAPEOF
     FOLLOWME_RC=$?
 
     if [[ $FOLLOWME_RC -eq 0 ]]; then
-        show_message "Printers" "The printers are configured.\n\n  • FollowMe-MFP-PCL\n  • BYG-PHP03-PCL (plotter)"
+        show_message "Printers" "The printers are configured.\n\n  • FollowMe-MFP-KM-PCL (A3/A4)\n  • FollowMe-Plot-HPZ9-PCL (poster)\n\nRelease the job with your card at the printer."
     else
         show_error "FollowMe error" "Setting up FollowMe failed.\n\nLog: $FOLLOWME_LOG\n\nPlease contact IT support."
     fi

@@ -5,4 +5,3 @@
 # scriptet finder værdierne der.
 
 SITE_PRINT_SERVER="<followme-printserver>"
-SITE_SUSTAIN_PLOT_SERVER="<plotter-hostname>"

@@ -346,7 +346,7 @@ Domænebrugere får UDEN adgangskode lov til:
 
 ### 🖨️ Printers
 
-**Sustain (FollowMe):** Tilføjer `FollowMe-MFP-PCL` mod printserveren konfigureret i `site.conf` med tilpasset `smbspool-auth` CUPS-backend, og `BYG-PHP03-PCL` direkte mod plotteren over JetDirect 9100 (`socket://`, ingen credentials — enhver der kan nå enheden, kan printe på den).
+**Sustain (FollowMe):** Tilføjer `FollowMe-MFP-KM-PCL` (A3/A4) og `FollowMe-Plot-HPZ9-PCL` (plakatplotter) mod printserveren konfigureret i `site.conf`, med tilpasset `smbspool-auth` CUPS-backend. Begge køer spooler som brugeren og frigives med kortet ved printeren. De gamle køer `FollowMe-MFP-PCL` og `BYG-PHP03-PCL` fjernes, når modulet køres.
 
 **AIT (WebPrint):**
 1. Installerer `dtuprint.png` til `/usr/share/pixmaps/dtu-webprint.png`

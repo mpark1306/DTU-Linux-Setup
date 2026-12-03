@@ -1353,6 +1353,46 @@ class TestInstallPathsAreVerified(unittest.TestCase):
         self.assertIn("(cd dist && sha256sum -- *) > sha256sums.txt", ci)
 
 
+class TestSustainPrintQueues(unittest.TestCase):
+    """Sustain and Construct replaced their print queues in November 2026.
+    The module and the standalone script are deliberate copies of each other,
+    so both must create the new queues, and neither may create the old ones
+    again."""
+
+    SCRIPTS_UNDER_TEST = (
+        SCRIPTS / "ubuntu" / "followme.sh",
+        SCRIPTS / "standalone" / "sustain-printers.sh",
+    )
+
+    def test_both_scripts_create_the_new_queues_on_the_print_server(self):
+        for path in self.SCRIPTS_UNDER_TEST:
+            body = strip_comments(read(path))
+            for queue in ("FollowMe-MFP-KM-PCL", "FollowMe-Plot-HPZ9-PCL"):
+                self.assertRegex(body, rf"lpadmin -p {queue} -E",
+                                 f"{path.name} does not create {queue}")
+                self.assertIn(f'smbspool-auth://${{PRINT_SERVER}}/{queue}"', body,
+                              f"{path.name}: {queue} must go through FollowMe")
+
+    def test_the_closed_queues_are_never_created_again(self):
+        for path in self.SCRIPTS_UNDER_TEST:
+            body = strip_comments(read(path))
+            for queue in ("FollowMe-MFP-PCL", "BYG-PHP03-PCL", "FollowMe-Plot-PS"):
+                self.assertNotRegex(body, rf"lpadmin -p {queue}\b",
+                                    f"{path.name} creates the closed queue {queue}")
+            self.assertNotIn("socket://", body.split("verify_queue()")[0],
+                             f"{path.name}: the plotter is behind FollowMe now")
+
+    def test_poster_queue_does_not_scale_every_job_to_a4(self):
+        """HPAutoScaling=A4 fixed an A4 test page, but as a queue default it
+        would shrink every poster to A4."""
+        for path in self.SCRIPTS_UNDER_TEST:
+            self.assertNotIn("-o HPAutoScaling", strip_comments(read(path)))
+
+    def test_the_konica_ppd_is_the_version_from_dtu_it(self):
+        ppd = read(REPO / "data" / "KOC751iUX.ppd")
+        self.assertIn('*FileVersion: "40005.0002"', ppd)
+
+
 class TestLocalCredentialLeaks(unittest.TestCase):
     """Security review 22 Sep 2026, finding 4.1: credentials that leaked to
     other local users. The keyfile side of wifi.sh is tested for real in

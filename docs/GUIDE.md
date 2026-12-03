@@ -473,8 +473,8 @@ lpstat -p -d
 
 **Forventet output:**
 ```
-printer FollowMe-MFP-PCL is idle.
-printer BYG-PHP03-PCL is idle.
+printer FollowMe-MFP-KM-PCL is idle.
+printer FollowMe-Plot-HPZ9-PCL is idle.
 ```
 
 ---

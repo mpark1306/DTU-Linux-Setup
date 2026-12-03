@@ -7,8 +7,11 @@
 # kørt i hånden fra en terminal på en maskine hvor DTU Linux Setup ikke er
 # installeret — eller hvor man bare vil have printerne op uden alt det andet.
 #
-#   FollowMe-MFP-PCL   Konica MFP via SMB mod FollowMe-serveren
-#   BYG-PHP03-PCL      HP DesignJet Z9dr storformatplotter, direkte JetDirect
+#   FollowMe-MFP-KM-PCL     Konica A3/A4 via SMB mod FollowMe-serveren
+#   FollowMe-Plot-HPZ9-PCL  HP DesignJet Z9dr plakatplotter, samme server
+#
+# Begge køer ligger på FollowMe-serveren og frigives med kortet ved printeren.
+# De afløste FollowMe-MFP-PCL og BYG-PHP03-PCL i november 2026.
 #
 # ── Brug ─────────────────────────────────────────────────────────────────────
 #
@@ -28,8 +31,7 @@
 #   --user NAVN        WIN-brugernavn køen skal spoole som
 #   --domain NAVN      NetBIOS-domæne (default: WIN)
 #   --print-server VÆRT
-#   --plot-server VÆRT  (tom streng springer plotteren over)
-#   --no-plotter       spring plotteren over
+#   --no-plotter       spring plakatplotteren over
 #   --remove-all-printers
 #                      fjern ALLE køer, også lokale printere maskinen selv har
 #   --no-site-conf     ignorér /etc/dtu-setup/ helt, også hvis den findes
@@ -39,9 +41,9 @@
 # ── Kan køres igen ───────────────────────────────────────────────────────────
 #
 # Scriptet konvergerer mod en kendt tilstand frem for at antage en tom
-# maskine. Det fjerner sine egne køer først — dem der hedder FollowMe-* eller
-# BYG-PHP03-*, og dem der peger på FollowMe-serveren eller plotteren uanset
-# hvad de hedder. Andre printere på maskinen røres ikke: en Brother på
+# maskine. Det fjerner sine egne køer først: dem der hedder FollowMe-* eller
+# BYG-PHP03-*, og dem der peger på FollowMe-serveren eller den gamle
+# direkte plotteradresse uanset hvad de hedder. Andre printere på maskinen røres ikke: en Brother på
 # skrivebordet er ikke vores at fjerne. --remove-all-printers rydder alt, hvis
 # det er det man vil.
 #
@@ -50,7 +52,7 @@
 # disabled eller reject bliver rettet.
 #
 # Fejl afbryder ikke undervejs. De samles op og rapporteres til sidst, så en
-# fejlende plotter ikke koster dig FollowMe-køen. Exitkoden er 1 hvis noget
+# fejlende plotterkø ikke koster dig A3/A4-køen. Exitkoden er 1 hvis noget
 # står tilbage.
 #
 # ── Værdier vises ikke på skærmen ────────────────────────────────────────────
@@ -98,15 +100,14 @@ warn()   { printf '%s⚠️  %s%s\n' "$YELLOW" "$1" "$NC"; }
 fail()   { printf '%s❌ %s%s\n' "$RED" "$1" "$NC"; }
 
 usage() {
-    sed -n '3,75p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+    sed -n '3,79p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
     exit "${1:-0}"
 }
 
 ARG_USER=""
 ARG_DOMAIN=""
 ARG_PRINT_SERVER=""
-ARG_PLOT_SERVER=""
-PLOT_EXPLICITLY_OFF=0
+NO_PLOTTER=0
 USE_SITE_CONF=1
 SHOW_VALUES=0
 REMOVE_ALL=0
@@ -119,9 +120,12 @@ while [[ $# -gt 0 ]]; do
         --domain=*)     ARG_DOMAIN="${1#*=}"; shift ;;
         --print-server) ARG_PRINT_SERVER="${2:-}"; shift 2 ;;
         --print-server=*) ARG_PRINT_SERVER="${1#*=}"; shift ;;
-        --plot-server)  ARG_PLOT_SERVER="${2:-}"; PLOT_EXPLICITLY_OFF=1; shift 2 ;;
-        --plot-server=*) ARG_PLOT_SERVER="${1#*=}"; PLOT_EXPLICITLY_OFF=1; shift ;;
-        --no-plotter)   ARG_PLOT_SERVER=""; PLOT_EXPLICITLY_OFF=1; shift ;;
+        # Plotteren havde sin egen adresse før den kom bag FollowMe. Flaget
+        # accepteres stadig, så en nedskrevet instruktion ikke fejler, men
+        # værdien bruges ikke længere.
+        --plot-server)  warn "--plot-server is no longer used; the plotter is on the FollowMe server."; shift 2 ;;
+        --plot-server=*) warn "--plot-server is no longer used; the plotter is on the FollowMe server."; shift ;;
+        --no-plotter)   NO_PLOTTER=1; shift ;;
         --password|--password=*)
             fail "There is no --password flag."
             echo "   Everything on the command line can be read with 'ps' by any user"
@@ -274,9 +278,9 @@ elif find_var SITE_PRINT_SERVER; then
 else
     echo "The host name of the FollowMe print server."
     echo ""
-    echo "  It is the Windows print server that Sustain's copiers sit behind,"
-    echo "  a name like <name>.win.dtu.dk. It is NOT the copier's"
-    echo "  own name, and not an IP address."
+    echo "  It is the Windows print server that Sustain's copiers and the"
+    echo "  poster plotter sit behind, a name like <name>.win.dtu.dk. It is"
+    echo "  NOT a printer's own name, and not an IP address."
     echo ""
     echo "  If it is in /etc/dtu-setup/site.conf on a machine that works,"
     echo "  the script finds it by itself:"
@@ -286,21 +290,16 @@ else
     [[ -n "$PRINT_SERVER" ]] || { fail "Without a print server the FollowMe queue cannot be created."; exit 1; }
 fi
 
-if [[ "$PLOT_EXPLICITLY_OFF" -eq 1 ]]; then
-    PLOT_SERVER="$ARG_PLOT_SERVER"
-    if [[ -n "$PLOT_SERVER" ]]; then
-        echo "  Plotter:         $(mask "$PLOT_SERVER")  fra --plot-server"
-    fi
-elif find_var SITE_SUSTAIN_PLOT_SERVER; then
-    PLOT_SERVER="$FOUND_VALUE"
-    echo "  Plotter:         $(mask "$PLOT_SERVER")  fra ${FOUND_IN}"
-else
-    echo ""
-    echo "Storformatplotteren i BYG (valgfri)."
-    echo "  The device's own host name. It has no print server in front of it."
-    echo "  Press Enter to skip it; FollowMe is created either way."
-    echo ""
-    read -rp "  Host name, or Enter: " PLOT_SERVER
+if [[ "$NO_PLOTTER" -eq 1 ]]; then
+    echo "  Plotter:         skipped (--no-plotter)"
+fi
+
+# Den gamle direkte plotteradresse fra før november 2026. Den bruges kun til
+# at finde og fjerne køer der stadig sender uden om FollowMe, uanset hvad de
+# hedder. Der spørges ikke om den: mangler den, fanges de gamle køer på navn.
+OLD_PLOT_SERVER=""
+if find_var SITE_SUSTAIN_PLOT_SERVER; then
+    OLD_PLOT_SERVER="$FOUND_VALUE"
 fi
 echo ""
 
@@ -445,7 +444,7 @@ else
         uri="$(lpstat -v "$q" 2>/dev/null | sed 's/.*: //')"
         [[ "$uri" == smbspool-auth://* ]] && return 0
         [[ -n "$PRINT_SERVER" && "$uri" == *"$PRINT_SERVER"* ]] && return 0
-        [[ -n "$PLOT_SERVER"  && "$uri" == *"$PLOT_SERVER"*  ]] && return 0
+        [[ -n "$OLD_PLOT_SERVER" && "$uri" == *"$OLD_PLOT_SERVER"* ]] && return 0
         return 1
     }
 
@@ -473,7 +472,8 @@ else
 fi
 # En kø der stod i printers.conf men ikke i lpstat efterlader en forældet PPD.
 rm -f /etc/cups/ppd/FollowMe-MFP-PCL.ppd /etc/cups/ppd/FollowMe-Plot-PS.ppd \
-      /etc/cups/ppd/BYG-PHP03-PCL.ppd 2>/dev/null
+      /etc/cups/ppd/BYG-PHP03-PCL.ppd /etc/cups/ppd/FollowMe-MFP-KM-PCL.ppd \
+      /etc/cups/ppd/FollowMe-Plot-HPZ9-PCL.ppd 2>/dev/null
 
 echo "[4/8] Credentials..."
 # umask her, ikke chmod bagefter: filen må ikke findes læsbar for andre i
@@ -522,7 +522,7 @@ if [[ "$(stat -c '%U %a' "$BACKEND_PATH")" != "root 755" ]]; then
 fi
 echo "      installeret"
 
-echo "[6/8] Can the servers be reached..."
+echo "[6/8] Can the server be reached..."
 # Uden det her bliver en uopnåelig server til en kø der ser fin ud i lpstat
 # og taber hvert job i stilhed.
 # Portforespørgslen laves med Python, ikke med bash: en shell der åbner en rå
@@ -542,52 +542,49 @@ else
     echo "      The queue is created anyway, but jobs will not go through until"
     echo "      the machine can reach it, usually over VPN or a cable."
 fi
-if [[ -n "$PLOT_SERVER" ]]; then
-    if reachable "$PLOT_SERVER" 9100; then
-        echo "      the plotter answers on 9100 (JetDirect)"
-    else
-        warn "The plotter does not answer on port 9100."
-        echo "      It has to be reachable directly; it is not behind FollowMe."
-    fi
-fi
 
 echo "[7/8] Creating the queues..."
-if lpadmin -p FollowMe-MFP-PCL -E \
-      -v "smbspool-auth://${PRINT_SERVER}/FollowMe-MFP-PCL" \
+if lpadmin -p FollowMe-MFP-KM-PCL -E \
+      -v "smbspool-auth://${PRINT_SERVER}/FollowMe-MFP-KM-PCL" \
       -P "$PPD_FILE" \
+      -D "FollowMe A3/A4 (Sustain)" \
+      -L "FollowMe" \
       "${COMMON_DEFAULTS[@]}" \
       -o job-sheets=none,none 2>/tmp/lpadmin.err; then
-    echo "      FollowMe-MFP-PCL oprettet"
+    echo "      FollowMe-MFP-KM-PCL oprettet"
     MFP_CREATED=1
 else
-    problem "Could not create FollowMe-MFP-PCL: $(tr -d '\n' < /tmp/lpadmin.err)"
+    problem "Could not create FollowMe-MFP-KM-PCL: $(tr -d '\n' < /tmp/lpadmin.err)"
 fi
 
-# Plotteren er ikke en FollowMe-kø. Den har ingen SMB-tjeneste, men lytter på
-# JetDirect (9100) — derfor socket:// og ingen credentials.
+# Plakatplotteren står bag FollowMe som A3/A4-køen: samme server, samme
+# credentials, frigives med kortet. Serveren tager imod PostScript fra Linux.
 #
 # COMMON_DEFAULTS bruges bevidst IKKE her. De er Konica-specifikke (KMDuplex,
 # TextPureBlack, GlossyMode …) og findes ikke i HP'ens PPD; lpadmin ville
 # afvise dem.
-if [[ -z "$PLOT_SERVER" ]]; then
-    echo "      plotter skipped (no address)"
+#
+# HPAutoScaling sættes heller ikke som standard: det ville skalere hver
+# plakat ned. Se scripts/ubuntu/followme.sh for hvorfor.
+if [[ "$NO_PLOTTER" -eq 1 ]]; then
+    echo "      plotter skipped (--no-plotter)"
 elif [[ -z "$PLOT_PPD_FILE" ]]; then
     problem "hp-designjet-Z9dr-44in-ps.ppd was not found; plotter skipped."
-elif lpadmin -p BYG-PHP03-PCL -E \
-        -v "socket://${PLOT_SERVER}:9100" \
+elif lpadmin -p FollowMe-Plot-HPZ9-PCL -E \
+        -v "smbspool-auth://${PRINT_SERVER}/FollowMe-Plot-HPZ9-PCL" \
         -P "$PLOT_PPD_FILE" \
-        -D "BYG-PHP03-PCL (HP DesignJet Z9dr 44in)" \
-        -L "BYG" \
+        -D "FollowMe Poster HP Z9 (Sustain)" \
+        -L "FollowMe" \
         -o PageSize=A4 \
         -o job-sheets=none,none 2>/tmp/lpadmin.err; then
-    echo "      BYG-PHP03-PCL oprettet"
+    echo "      FollowMe-Plot-HPZ9-PCL oprettet"
     PLOT_CREATED=1
 else
-    problem "Could not create BYG-PHP03-PCL: $(tr -d '\n' < /tmp/lpadmin.err)"
+    problem "Could not create FollowMe-Plot-HPZ9-PCL: $(tr -d '\n' < /tmp/lpadmin.err)"
 fi
 rm -f /tmp/lpadmin.err
 
-lpadmin -d FollowMe-MFP-PCL 2>/dev/null   # standardprinter
+lpadmin -d FollowMe-MFP-KM-PCL 2>/dev/null   # standardprinter
 systemctl restart cups >/dev/null 2>&1
 for _ in $(seq 1 10); do lpstat -r >/dev/null 2>&1 && break; sleep 1; done
 
@@ -627,8 +624,8 @@ verify_queue() {   # verify_queue NAVN FORVENTET_URI_PRÆFIKS
     return 0
 }
 
-[[ "$MFP_CREATED" -eq 1 ]] && verify_queue FollowMe-MFP-PCL "smbspool-auth://"
-[[ "$PLOT_CREATED" -eq 1 ]] && verify_queue BYG-PHP03-PCL "socket://"
+[[ "$MFP_CREATED" -eq 1 ]] && verify_queue FollowMe-MFP-KM-PCL "smbspool-auth://"
+[[ "$PLOT_CREATED" -eq 1 ]] && verify_queue FollowMe-Plot-HPZ9-PCL "smbspool-auth://"
 
 apt-get install -y print-manager >/dev/null 2>&1
 
@@ -638,7 +635,7 @@ echo ""
 if [[ ${#PROBLEMS[@]} -eq 0 ]]; then
     ok "Everything is in place. The script can be run again at any time."
     echo ""
-    echo "  Testside:  lp -d FollowMe-MFP-PCL /usr/share/cups/data/testprint"
+    echo "  Testside:  lp -d FollowMe-MFP-KM-PCL /usr/share/cups/data/testprint"
     echo "  Job queue: lpstat -o"
     exit 0
 fi

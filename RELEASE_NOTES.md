@@ -1,3 +1,38 @@
+## Ikke udgivet endnu
+
+### Ændret
+
+- **Sustains printere bruger de nye FollowMe-køer.** Sustain og Construct
+  skiftede printkøerne ud i november 2026, og de gamle BYG-køer lukkede 11.
+  november. Printers-modulet og `sustain-printers.sh` opretter nu:
+
+  - `FollowMe-MFP-KM-PCL` til A3/A4 (afløser `FollowMe-MFP-PCL`, som ikke
+    længere findes på printserveren).
+  - `FollowMe-Plot-HPZ9-PCL` til plakater (afløser `BYG-PHP03-PCL`).
+    Plotteren står nu bag FollowMe som de andre printere: jobbet spooler
+    som brugeren og frigives med kortet ved plotteren. Før sendte køen
+    direkte til plotteren, uden login og uden afregning.
+
+  Begge køer ligger på den samme printserver som før, så `SITE_PRINT_SERVER`
+  er uændret. `SITE_SUSTAIN_PLOT_SERVER` bruges ikke længere og kan fjernes
+  fra `site.conf`. `sustain-printers.sh` læser den stadig, hvis den står der,
+  men kun for at finde og fjerne gamle køer der sender direkte til plotteren.
+  `--plot-server` accepteres stadig, men gør ingenting.
+
+  De gamle køer fjernes når modulet eller scriptet køres, så en maskine der
+  er sat op før står ikke med køer der taber hvert job.
+
+  Konica-driveren (`KOC751iUX.ppd`) er opdateret til version 40005.0002,
+  den IT sendte med de nye køer. Den har de samme indstillinger som før.
+
+  **For support:** maskiner der allerede er sat op, skal have Printers-modulet
+  (eller `sustain-printers.sh`) kørt igen; ellers står de med de gamle, døde
+  køer. Skal man printe A4 på plotteren, vælges "Print Document on: A4"
+  (`-o HPAutoScaling=A4`) i printdialogen; uden det er et A4-job kommet ud
+  som A2. Det er bevidst ikke sat som standard på køen, for så ville hver
+  plakat blive skaleret ned til A4. Sæt heller ikke liggende format oven i,
+  så kommer siden ud i cirka A5.
+
 ## v1.9.3 (30. november 2026)
 
 ### Rettet
