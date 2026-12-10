@@ -120,6 +120,49 @@ class TestDispatcherHook(Sandbox):
         self.fire("exit 0", ("eth0", "dhcp4-change"), expect_runs=0)
 
 
+class TestStoppingADeadDrive(Sandbox):
+    """Målt i en VM 10/12 2026: er serveren væk, blokerer "systemctl stop" i
+    minutter, så længe drevet er monteret. "umount -l" kobler det fra med det
+    samme, men vender selv først tilbage, når kernen giver op."""
+
+    def stop(self, mounts: str):
+        (self.tmp / "mounts").write_text(mounts)
+        tools = self.tmp / "bin"
+        tools.mkdir()
+        m = self.tmp / "mounts"
+        for name, body in {
+            # Som kernen: væk fra tabellen straks, men processen hænger.
+            "umount": f'echo "umount $*" >> {self.tmp}/calls; sed -i "/ cifs /d" {m}; sleep 8',
+            # Som systemd: kører kommandoen et andet sted og vender tilbage.
+            "systemd-run": 'while [ "${1#-}" != "$1" ]; do shift; done; "$@" >/dev/null 2>&1 &',
+            "systemctl": f'echo "systemctl $*" >> {self.tmp}/calls; '
+                         f'! grep -q " cifs " {m} || sleep 8',
+        }.items():
+            (tools / name).write_text(f"#!/bin/sh\n{body}\n")
+            (tools / name).chmod(0o755)
+        start = time.time()
+        subprocess.run(["bash", "-euc", f'source "{SCRIPTS}/common.sh"; '
+                        'cifs_stop_automount /mnt/Findesikke'], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       env={"PATH": f"{tools}:{os.environ['PATH']}",
+                            "SITE_CONF": "/findes/ikke", "DTU_MOUNTS": str(m)})
+        return time.time() - start, (self.tmp / "calls").read_text()
+
+    def test_it_does_not_wait_for_the_server(self):
+        took, calls = self.stop(
+            "systemd-1 /mnt/Findesikke autofs rw 0 0\n"
+            "//s/q /mnt/Findesikke cifs rw 0 0\n")
+        self.assertLess(took, 4)
+        self.assertIn("umount -l /mnt/Findesikke", calls)
+        self.assertIn("systemctl stop", calls)
+
+    def test_a_drive_that_is_not_mounted_is_not_unmounted(self):
+        _, calls = self.stop("systemd-1 /mnt/Findesikke autofs rw 0 0\n"
+                             "//s/q /mnt/Andet ext4 rw 0 0\n")
+        self.assertNotIn("umount", calls)
+        self.assertIn("systemctl stop", calls)
+
+
 class TestFstabBackups(Sandbox):
     def test_only_the_newest_backups_are_kept(self):
         """Hook'en skriver fstab om ved hvert målskift, altså flere gange om

@@ -678,21 +678,37 @@ cifs_automount_active() {
 # så er /mnt/... en tom mappe der svarer med det samme. Hook'en armer den
 # igen, næste gang serveren kan nås.
 #
-# umount -l, ikke umount: en CIFS-mount mod en server der ikke svarer kan
-# ikke afmonteres normalt — umount blokerer selv. -l kobler den ud af
-# navnerummet med det samme og rydder op når kernen er færdig.
+# Rækkefølgen er målt mod en server, der var væk (VM, 10/12 2026). "systemctl
+# stop" blokerer i minutter, så længe drevet er monteret, fordi den bruger en
+# almindelig umount. "umount -l" kobler drevet fra med det samme, men vender
+# selv først tilbage, når kernen har opgivet at logge af serveren. Derfor først
+# umount -l gennem systemd-run, så hverken vi, låsen i hook'en eller GUI'en
+# venter på den, og derefter enhederne, som så går på et øjeblik.
 cifs_stop_automount() {
-  local mp="$1" amount_unit mount_unit
+  local mp="$1" amount_unit mount_unit _
   amount_unit="$(systemd-escape -p --suffix=automount "$mp")"
   mount_unit="$(systemd-escape -p --suffix=mount "$mp")"
+  if cifs_is_mounted "$mp"; then
+    systemd-run --quiet --no-block --collect umount -l "$mp" 2>/dev/null || true
+    for _ in {1..30}; do
+      cifs_is_mounted "$mp" || break
+      sleep 0.1
+    done
+  fi
   systemctl stop "$amount_unit" 2>/dev/null || true
   systemctl stop "$mount_unit" 2>/dev/null || true
-  if mountpoint -q "$mp" 2>/dev/null; then
-    umount -l "$mp" 2>/dev/null || true
-  fi
   # Eksplicit return: en &&-liste som sidste sætning ville give 1 og tage
   # kalderen ned under set -e.
   return 0
+}
+
+# cifs_is_mounted MOUNTPOINT
+# Læser kernens tabel og rører ikke selve stien: det kan blokere, når serveren
+# er væk, og en armet automount ville blive udløst. Kun cifs tæller, for
+# automount'en står også i tabellen.
+cifs_is_mounted() {
+  awk -v mp="$1" '$2==mp && ($3=="cifs" || $3=="smb3") { found=1 } END { exit !found }' \
+    "${DTU_MOUNTS:-/proc/self/mounts}" 2>/dev/null
 }
 
 # cifs_find_mdrive_subdir SERVER USERS_BASE USERNAME CREDS_FILE UID GID CACHE_FILE
