@@ -1,3 +1,49 @@
+## Ikke udgivet endnu
+
+### Rettet
+
+- **Sync Home Dirs kopierede ikke Documents og Pictures.** Et symlink på
+  skrivebordet, fx en genvej til et flatpak-program, fik rsync til at fejle,
+  og så stoppede hele scriptet. Nu springes symlinks over, hver mappe kopieres
+  for sig, og en fejl kan ses på tjenestens status.
+
+  **For support:** første kørsel kopierer alt, der mangler, og kan tage lang
+  tid og fylde meget på netværksdrevet. Hold øje med kvoten.
+- **Synkroniseringen kører hver time og ikke hvert 30. sekund.** Efter et
+  skift af adgangskode var hver kørsel et login-forsøg med den gamle kode, og
+  det kan spærre brugerens AD-konto. Svarer drevet ikke, prøves der én gang.
+- **Login venter ikke på synkroniseringen.**
+- **En anden bruger på maskinen fik sine mapper kopieret ind i den første
+  brugers P- eller M-mappe.** Nu springes andre brugere over.
+- **Netværksdrevene skiftede ikke mål ved netskift.** Scriptet bag
+  netværks-hook'en blev installeret uden `common.sh` og stoppede med det
+  samme. Det samme gjaldt menupunktet "Genopfrisk netværksdrev" og knappen i
+  notifikationen. Et netskift midt i en kørsel går heller ikke længere tabt,
+  og brugeren får først besked, når drevene stadig ikke svarer efter 15
+  sekunder.
+- **Sustain-maskiner husker navnet på Qumulo-sharen,** også når modulet eller
+  hook'en kører på et net uden Qumulo. Før faldt de tilbage til DFS-roden, hvor
+  P-drevet fejler med "permission denied".
+
+### Sikkerhed
+
+- **Domænebrugere kunne installere enhver lokal pakkefil uden adgangskode,**
+  og dermed køre kode som root. De kunne også ændre og læse
+  netværksforbindelser for hele maskinen. Nu må de installere og opdatere fra
+  de kilder, maskinen allerede har, og bruge og oprette deres egne
+  netværksforbindelser. Det her kræver nu administrator: lokale pakkefiler,
+  nye pakkekilder og nøgler, fjernelse og nedgradering af pakker, skift til en
+  ny Ubuntu-udgave og forbindelser for hele maskinen.
+- **Andre domænebrugere på maskinen kunne åbne P-, Q-, M- og O-drevet.**
+  Drevene er monteret med ejerens login, og nu er det kun ejeren, der har
+  adgang til dem.
+
+**For support:** rettelserne virker først, når modulerne er kørt igen på
+maskinen: PolicyKit, Sync Home Dirs, og Network Drives eller
+`sudo bash /opt/dtu-sustain-setup/scripts/deploy-drives-autoswitch.sh`, som
+ikke kræver brugerens adgangskode. Genstart bagefter, så drevene monteres
+igen. Brugerens timer opdateres ved næste login.
+
 ## v1.9.4 (3. december 2026)
 
 v1.9.3 blev aldrig lagt op på GitHub. Dens rettelser (se nedenfor) er med

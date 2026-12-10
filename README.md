@@ -20,7 +20,7 @@ DTU Linux Setup samler alle de manuelle trin en IT-administrator (eller selvbetj
 - Opsætte printere — enten klassisk **FollowMe** (Sustain) eller en **WebPrint webapp** der peger på `webprint.dtu.dk` (AIT)
 - Tilslutte **DTUSecure** WiFi automatisk via WPA2-Enterprise/PEAP
 - Installere **Microsoft Defender for Endpoint** + onboarding
-- Konfigurere **PolicyKit** så domænebrugere må håndtere USB, WiFi og pakker uden adgangskode
+- Konfigurere **PolicyKit** så domænebrugere må håndtere USB, WiFi og installere pakker fra de godkendte kilder uden adgangskode
 - Installere **Flatpaks**, **Microsoft 365-genveje**, **Snaps** og
   **Cisco Secure Client VPN** efter en redigerbar pakkeliste
 - Sætte **xrdp** (Remote Desktop) op
@@ -375,10 +375,13 @@ Opretter udev-regler for automatisk USB-mount samt understøttende polkit-regler
 Bruger rsync (offline-first) til at sikre at brugerens nøglemapper er synkroniseret til netværksdrevet.
 
 **Komponenter:**
-- `setup-sync-homedir.sh` — installerer service og PAM-hook
-- `sync-homedir-login.sh` — kører ved hvert login
-- `sync-homedir.sh` — daglig sync via systemd timer
-- `systemd/sync-homedir.{service,timer}` — kører hver time
+- `setup-sync-homedir.sh`: udruller de fire filer nedenfor. Scriptet ændres ét sted, i `sync-homedir.sh`
+- `sync-homedir.sh`: selve kopieringen. Kun fra maskinen til drevet, og intet slettes på drevet
+- `sync-homedir-login.sh`: starter den ved login (`/etc/profile.d`) og giver eksisterende brugere en rettet timer
+- `systemd/sync-homedir.{service,timer}`: kører hver time som brugeren
+
+Symlinks kopieres ikke, for SMB-drevet tager ikke imod dem. Kun den bruger,
+drevene er sat op til (`USERNAME` i `drives.conf`), får sine mapper kopieret.
 
 Synkroniserede mapper: `~/Desktop`, `~/Documents`, `~/Pictures`.
 
@@ -623,8 +626,8 @@ DTU-Linux-Setup/
 │   ├── common.sh                 # Delte bash-helpers
 │   ├── dtu-first-login.sh        # Welcome-dialog for nye brugere
 │   ├── setup-sync-homedir.sh     # Installerer sync-service
-│   ├── sync-homedir.sh           # Daglig rsync (timer)
-│   ├── sync-homedir-login.sh     # Login-tids rsync (PAM)
+│   ├── sync-homedir.sh           # rsync hver time (timer)
+│   ├── sync-homedir-login.sh     # Starter den ved login
 │   ├── setup-dtu-auto-update_Version4.sh  # Daglige auto-opdateringer
 │   ├── reset-test-user.sh        # Genbrug test-bruger
 │   ├── repair-user-folders.sh    # Ret ødelagte home-mapper
@@ -773,8 +776,9 @@ Skift browser-prioritet i `/usr/local/bin/dtu-webprint`. Chromium-baserede brows
 ### Sync Home Dirs synkroniserer ikke
 
 ```bash
-systemctl status sync-homedir.timer
-journalctl -u sync-homedir.service -n 50
+# Som brugeren selv, ikke med sudo: det er brugerens egen timer
+systemctl --user status sync-homedir.service
+tail -20 ~/.local/share/sync-homedir.log
 ```
 
 Network Drives-modulet skal være kørt først.
