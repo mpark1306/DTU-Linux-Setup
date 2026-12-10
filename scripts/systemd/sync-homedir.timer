@@ -1,9 +1,11 @@
 [Unit]
-Description=Periodisk sync af home-mapper til netværksdrev
+Description=Hourly home directory sync
 
+# Hver time, ikke hvert 30. sekund: med en gammel adgangskode er hver kørsel et
+# login-forsøg mod AD, og for mange spærrer kontoen.
 [Timer]
-OnBootSec=30s
-OnUnitActiveSec=30s
+OnBootSec=2min
+OnUnitActiveSec=1h
 
 [Install]
 WantedBy=timers.target

@@ -255,113 +255,13 @@ STEP=$((STEP + 1))
 echo ""
 echo "[${STEP}/${TOTAL_STEPS}] Deploying sync-homedir..."
 
-SYNC_SCRIPT="/usr/local/bin/sync-homedir.sh"
-SKEL_DIR="/etc/skel/.config/systemd/user"
-SKEL_SERVICE="${SKEL_DIR}/sync-homedir.service"
-SKEL_TIMER="${SKEL_DIR}/sync-homedir.timer"
-PROFILE_SCRIPT="/etc/profile.d/sync-homedir-login.sh"
-
-# Back up existing files
-SYNC_BACKUP_DIR=$(mktemp -d /tmp/sync-homedir-backup-XXXXXXXX)
-echo "    Backup directory: $SYNC_BACKUP_DIR"
-for f in "$SYNC_SCRIPT" "$SKEL_SERVICE" "$SKEL_TIMER" "$PROFILE_SCRIPT"; do
-    if [[ -f "$f" ]]; then
-        rel="${f#/}"
-        mkdir -p "$SYNC_BACKUP_DIR/$(dirname "$rel")"
-        cp -p "$f" "$SYNC_BACKUP_DIR/$rel"
-        echo "    ↳ backed up $f"
-    fi
-done
-
-# Dependencies
-echo "    Ensuring rsync is installed..."
-pkg_install rsync > /dev/null 2>&1
-
-# Sync script
-echo "    Deploying $SYNC_SCRIPT..."
-cat > "$SYNC_SCRIPT" << 'SYNCEOF'
-#!/usr/bin/env bash
-# sync-homedir.sh — rsync selected home dirs → Q-drev
-set -euo pipefail
-
-MOUNT_POINT="/mnt/Qdrev"
-REMOTE_BASE="$MOUNT_POINT/Personal/$USER"
-LOG="$HOME/.local/share/sync-homedir.log"
-DIRS=("Desktop" "Documents" "Pictures")
-
-mkdir -p "$(dirname "$LOG")"
-
-if ! mountpoint -q "$MOUNT_POINT"; then
-  echo "$(date '+%F %T') Drive not available, skipping." >> "$LOG"
-  exit 0
+# Samme modul som GUI'en kører. Her lå en kopi af scriptet, som ikke fik de
+# rettelser, modulet fik, og som brugte Q-drevet også på AIT-maskiner.
+if [[ -f "${SCRIPT_DIR}/setup-sync-homedir.sh" ]]; then
+    bash "${SCRIPT_DIR}/setup-sync-homedir.sh"
+else
+    warn "setup-sync-homedir.sh is not next to this script, so home directory sync was not set up."
 fi
-
-for DIR in "${DIRS[@]}"; do
-  mkdir -p "$REMOTE_BASE/$DIR"
-done
-
-for DIR in "${DIRS[@]}"; do
-  rsync -av --update \
-    "$HOME/$DIR/" \
-    "$REMOTE_BASE/$DIR/" \
-    >> "$LOG" 2>&1
-done
-
-echo "$(date '+%F %T') Sync finished for $USER." >> "$LOG"
-SYNCEOF
-chmod 0755 "$SYNC_SCRIPT"
-
-# Skeleton for new users
-echo "    Creating skel systemd user directory..."
-mkdir -p "$SKEL_DIR"
-chmod 0755 "$SKEL_DIR"
-
-echo "    Deploying service to skel..."
-cat > "$SKEL_SERVICE" << 'SVCEOF'
-[Unit]
-Description=Sync home directory
-After=network-online.target
-
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/sync-homedir.sh
-
-[Install]
-WantedBy=default.target
-SVCEOF
-chmod 0644 "$SKEL_SERVICE"
-
-echo "    Deploying timer to skel..."
-cat > "$SKEL_TIMER" << 'TMREOF'
-[Unit]
-Description=Periodic home directory sync
-
-[Timer]
-OnBootSec=2min
-OnUnitActiveSec=30s
-Persistent=true
-
-[Install]
-WantedBy=timers.target
-TMREOF
-chmod 0644 "$SKEL_TIMER"
-
-# Login trigger
-echo "    Deploying profile.d login script..."
-cat > "$PROFILE_SCRIPT" << 'PROFEOF'
-#!/usr/bin/env bash
-# sync-homedir-login.sh — trigger sync + enable timer on first login
-if [ -n "$USER" ] && [ "$USER" != "root" ]; then
-  systemctl --user daemon-reload 2>/dev/null || true
-  systemctl --user enable --now sync-homedir.timer 2>/dev/null || true
-  systemctl --user start sync-homedir.service 2>/dev/null || true
-fi
-PROFEOF
-chmod 0755 "$PROFILE_SCRIPT"
-
-ok "sync-homedir deployed. Backup at: $SYNC_BACKUP_DIR"
-echo "    To undo sync-homedir only:"
-echo "      sudo bash -c 'for f in $SYNC_SCRIPT $SKEL_SERVICE $SKEL_TIMER $PROFILE_SCRIPT; do rm -f \"\$f\"; done'"
 
 echo ""
 echo "    A reboot may be required for Flatpak apps to appear in the menu."
