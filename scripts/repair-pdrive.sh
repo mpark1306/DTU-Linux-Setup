@@ -98,6 +98,10 @@ DRIVES_CONF="/etc/dtu-setup/drives.conf"
 if [[ -f "$DRIVES_CONF" ]]; then
   grep -q '^USERNAME=' "$DRIVES_CONF" && sed -i "s/^USERNAME=.*/USERNAME=${USERNAME}/" "$DRIVES_CONF" || echo "USERNAME=${USERNAME}" >> "$DRIVES_CONF"
   grep -q '^TARGET=' "$DRIVES_CONF" && sed -i "s/^TARGET=.*/TARGET=${TARGET_LABEL}/" "$DRIVES_CONF" || echo "TARGET=${TARGET_LABEL}" >> "$DRIVES_CONF"
+  # Se sustain_qumulo_q_share i common.sh: navnet skal overleve et netskift.
+  if [[ -n "$QUMULO_SHARE" ]]; then
+    drives_conf_set Q_SHARE_QUMULO "$QUMULO_SHARE"
+  fi
 fi
 "${SCRIPT_DIR}/deploy-drives-autoswitch.sh" 2>/dev/null || true
 

@@ -21,7 +21,9 @@ check() { # check DESCRIPTION EXPECTED ACTUAL
 
 # Run a snippet with common.sh sourced against a given SITE_CONF.
 with_conf() { # with_conf CONF_FILE SNIPPET
-  SITE_CONF="$1" DTU_DEPARTMENT="${DTU_DEPARTMENT:-}" bash -c "
+  SITE_CONF="$1" DTU_DEPARTMENT="${DTU_DEPARTMENT:-}" \
+  DTU_DRIVES_CONF="${DTU_DRIVES_CONF:-$TMP/ingen-drives.conf}" \
+  DTU_FSTAB="${DTU_FSTAB:-$TMP/ingen-fstab}" bash -c "
     source '$COMMON' >/dev/null 2>&1
     $2" 2>&1
 }
@@ -94,11 +96,56 @@ cat > "$TMP/noqshare.conf" <<'EOF'
 SITE_FILE_SERVER="dfs.example.invalid"
 SITE_FILE_SERVER_QUMULO="qum.example.invalid"
 EOF
-out="$(with_conf "$TMP/noqshare.conf" 'cifs_host_up() { true; }; sustain_pick_target u >/dev/null; printf "%s" "$TARGET_LABEL"')"
+out="$(with_conf "$TMP/noqshare.conf" 'cifs_host_up() { true; }; sustain_pick_target u >/dev/null 2>&1; printf "%s" "$TARGET_LABEL"')"
 check "falder tilbage til DFS uden Qumulo-share" "dfs-root" "$out"
 
 out="$(with_conf "$TMP/qumulo.conf" 'cifs_host_up() { false; }; sustain_pick_target u >/dev/null 2>&1; echo $?')"
 check "fejler når ingen server kan nås" "1" "$out"
+
+echo
+echo "── sustain_pick_target: Qumulo-share fra maskinens egen tilstand ─"
+# Profilen i drift manglede SITE_SUSTAIN_Q_SHARE_QUMULO, så alle faldt
+# tilbage til DFS-roden, hvor P-drevet fejler (SUS-EL-MPARK1, 8/12 2026).
+printf '%s\n' 'DEPARTMENT=sustain' 'Q_SHARE_QUMULO=mem-q$' > "$TMP/drives.conf"
+out="$(DTU_DRIVES_CONF="$TMP/drives.conf" with_conf "$TMP/noqshare.conf" 'cifs_host_up() { true; }; sustain_pick_target u >/dev/null 2>&1; printf "%s|%s|%s" "$TARGET_LABEL" "$Q_SHARE_PATH" "$P_SHARE_PATH"')"
+check "share fra drives.conf giver Qumulo" 'qumulo-direct|mem-q$|mem-q$/Personal/u' "$out"
+
+out="$(DTU_DRIVES_CONF="$TMP/drives.conf" with_conf "$TMP/qumulo.conf" 'cifs_host_up() { true; }; sustain_pick_target u >/dev/null; printf "%s" "$Q_SHARE_PATH"')"
+check "profilen vinder over drives.conf" 'ex-q$' "$out"
+
+printf '%s\n' \
+  '//other.example.invalid/wrong-q$  /mnt/Qdrev  cifs  credentials=/x  0  0' \
+  '//qum.example.invalid/fst-q$  /mnt/Qdrev  cifs  credentials=/x  0  0' \
+  '//qum.example.invalid/fst-q$/Personal/u  /mnt/Personal  cifs  credentials=/x  0  0' \
+  > "$TMP/fstab"
+out="$(DTU_FSTAB="$TMP/fstab" with_conf "$TMP/noqshare.conf" 'cifs_host_up() { true; }; sustain_pick_target u >/dev/null 2>&1; printf "%s|%s|%s" "$TARGET_LABEL" "$Q_SHARE_PATH" "$P_SHARE_PATH"')"
+check "share fra fstab, kun fra Qumulo-serverens linje" 'qumulo-direct|fst-q$|fst-q$/Personal/u' "$out"
+
+# Maskinen kører med Qumulo, men er på et net uden. fstab skrives om til
+# DFS-roden lige bagefter, så navnet skal gives videre nu, ellers er det væk.
+out="$(DTU_FSTAB="$TMP/fstab" with_conf "$TMP/noqshare.conf" 'cifs_host_up() { [[ "$1" != qum.* ]]; }; sustain_pick_target u >/dev/null 2>&1; printf "%s|%s" "$TARGET_LABEL" "${QUMULO_SHARE:-}"')"
+check "share-navnet gives videre, også når målet er DFS" 'dfs-root|fst-q$' "$out"
+
+printf '%s\n' '//dfs.example.invalid/Qdrev/X  /mnt/Qdrev  cifs  credentials=/x  0  0' > "$TMP/fstab-dfs"
+out="$(DTU_FSTAB="$TMP/fstab-dfs" with_conf "$TMP/noqshare.conf" 'cifs_host_up() { true; }; sustain_pick_target u >/dev/null 2>&1; printf "%s" "$TARGET_LABEL"')"
+check "en DFS-linje i fstab giver ikke et Qumulo-mål" "dfs-root" "$out"
+
+msg="$(with_conf "$TMP/noqshare.conf" 'cifs_host_up() { true; }; sustain_pick_target u 2>&1 >/dev/null')"
+case "$msg" in *SITE_SUSTAIN_Q_SHARE_QUMULO*) ok_ "advarer på stderr, når Qumulo-sharen mangler";;
+               *) bad_ "advarer på stderr, når Qumulo-sharen mangler" "fik: $msg";; esac
+msg="$(with_conf "$TMP/qumulo.conf" 'cifs_host_up() { true; }; sustain_pick_target u 2>&1 >/dev/null')"
+check "ingen advarsel, når sharen er konfigureret" "" "$msg"
+
+echo
+echo "── drives_conf_set ──────────────────────────────────────────────"
+printf '%s\n' 'DEPARTMENT=sustain' 'TARGET=dfs-root' 'Q_SHARE_QUMULO=old' > "$TMP/set.conf"
+DTU_DRIVES_CONF="$TMP/set.conf" with_conf "$TMP/empty.conf" 'drives_conf_set Q_SHARE_QUMULO "a-q\$/sub"' >/dev/null
+check "erstatter nøglen, også med \$ og /" 'a-q$/sub' "$(sed -n 's/^Q_SHARE_QUMULO=//p' "$TMP/set.conf")"
+check "nøglen står én gang" "1" "$(grep -c '^Q_SHARE_QUMULO=' "$TMP/set.conf")"
+check "andre nøgler bevares" "sustain|dfs-root" "$(sed -n 's/^DEPARTMENT=//p' "$TMP/set.conf")|$(sed -n 's/^TARGET=//p' "$TMP/set.conf")"
+DTU_DRIVES_CONF="$TMP/findes-ikke.conf" with_conf "$TMP/empty.conf" 'drives_conf_set X y' >/dev/null
+if [[ -e "$TMP/findes-ikke.conf" ]]; then bad_ "opretter ikke en manglende drives.conf" "filen blev oprettet"
+else ok_ "opretter ikke en manglende drives.conf"; fi
 
 echo
 echo "─────────────────────────────────────────────────────────────────"

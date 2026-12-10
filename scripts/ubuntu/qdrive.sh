@@ -210,12 +210,16 @@ apt-get update -qq 2>/dev/null || true
 apt-get install -y cifs-utils smbclient >/dev/null
 
 echo "[2/8] Creating mountpoints..."
+# Stop automounts first: armed against a target that no longer works, they
+# make mkdir trigger a failing mount (see sustain_write_fstab in common.sh).
+cifs_stop_automount "$MOUNTPOINT"
+cifs_stop_automount "$P_MOUNTPOINT"
 mkdir -p "$MOUNTPOINT"
 chown "$UID_NUM":"$GID_NUM" "$MOUNTPOINT"
-chmod 0770 "$MOUNTPOINT"
+chmod 0700 "$MOUNTPOINT"
 mkdir -p "$P_MOUNTPOINT"
 chown "$UID_NUM":"$GID_NUM" "$P_MOUNTPOINT"
-chmod 0770 "$P_MOUNTPOINT"
+chmod 0700 "$P_MOUNTPOINT"
 
 echo "[3/8] Writing credentials file (chmod 600)..."
 install -o "$USERNAME" -g "$GID_NUM" -m 600 /dev/null "$CREDS_FILE"
@@ -229,7 +233,7 @@ chmod 600 "$CREDS_FILE"
 cifs_creds_drop_legacy "$USERNAME"
 
 echo "[4/8] Ensuring /etc/fstab entry for Q-Drive..."
-FSTAB_LINE="//${SERVER}/${SHARE_PATH}  ${MOUNTPOINT}  cifs  credentials=${CREDS_FILE},iocharset=utf8,uid=${UID_NUM},gid=${GID_NUM},dir_mode=0770,file_mode=0660,${CIFS_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
+FSTAB_LINE="//${SERVER}/${SHARE_PATH}  ${MOUNTPOINT}  cifs  credentials=${CREDS_FILE},iocharset=utf8,uid=${UID_NUM},gid=${GID_NUM},${CIFS_OWNER_ONLY},${CIFS_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
 
 # Remove any prior entry for this mountpoint or for the legacy DFS path.
 sed -i "\|[[:space:]]${MOUNTPOINT}[[:space:]].*cifs|d" "$FSTAB_FILE" 2>/dev/null || true
@@ -242,7 +246,7 @@ if mount | grep -qE "[[:space:]]${MOUNTPOINT}[[:space:]]"; then
 fi
 
 echo "[5/8] Ensuring /etc/fstab entry for P-Drive..."
-P_FSTAB_LINE="//${SERVER}/${P_SHARE_PATH}  ${P_MOUNTPOINT}  cifs  credentials=${CREDS_FILE},iocharset=utf8,uid=${UID_NUM},gid=${GID_NUM},dir_mode=0770,file_mode=0660,${CIFS_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
+P_FSTAB_LINE="//${SERVER}/${P_SHARE_PATH}  ${P_MOUNTPOINT}  cifs  credentials=${CREDS_FILE},iocharset=utf8,uid=${UID_NUM},gid=${GID_NUM},${CIFS_OWNER_ONLY},${CIFS_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
 
 sed -i "\|[[:space:]]${P_MOUNTPOINT}[[:space:]].*cifs|d" "$FSTAB_FILE" 2>/dev/null || true
 sed -i "\|//${SITE_FILE_SERVER}/${SITE_SUSTAIN_P_SUBPATH}/|d" "$FSTAB_FILE" 2>/dev/null || true
@@ -294,6 +298,13 @@ echo "sustain" > "${DTU_SETUP_DIR}/department"
   echo "TARGET=${TARGET_LABEL}"
   echo "MOUNT_POINT=${MOUNTPOINT}"
   echo "REMOTE_BASE=${MOUNTPOINT}/Personal/${USERNAME}"
+  # Qumulo-sharen huskes, så netværks-hook'en kan finde tilbage til Qumulo
+  # efter et ophold på DFS-roden, også hvis profilen mangler nøglen. Skrives
+  # uanset målet: filen laves forfra her, så ellers glemmes navnet, når
+  # modulet køres på et net uden Qumulo.
+  if [[ -n "$QUMULO_SHARE" ]]; then
+    echo "Q_SHARE_QUMULO=${QUMULO_SHARE}"
+  fi
   # M-drevet ligger på en anden server end Q/P, så netværksskift-hook'en kan
   # ikke udlede af målvalget om DEN svarer. Uden de to linjer var /mnt/Mdrev
   # den ene automount på maskinen som ingen holdt øje med, og den blev derfor

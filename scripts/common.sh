@@ -358,6 +358,12 @@ CIFS_MOUNT_OPTS="vers=3.0,sec=ntlmssp,nosharesock,nodfs,iocharset=utf8,serverino
 # nok til at ligne en langsom mappe frem for et nedbrud.
 CIFS_SYSTEMD_OPTS="_netdev,nofail,x-systemd.automount,x-systemd.idle-timeout=600,x-systemd.mount-timeout=10"
 
+# Drevet er monteret med brugerens eget login, så alle, der må åbne mappen, har
+# brugerens rettigheder på serveren. Gruppen er brugerens primære, som for alle
+# er "domain users". Med 0770 kunne enhver anden domænebruger på maskinen læse
+# og skrive i P- og M-drevet. Derfor kun ejeren.
+CIFS_OWNER_ONLY="dir_mode=0700,file_mode=0600"
+
 # ─── CIFS credentials file ──────────────────────────────────────────────────
 # The Sustain profile keeps ONE credentials file per user, shared by Q-Drive
 # and P-Drive and reused across targets: sustain_pick_target switches $SERVER
@@ -469,25 +475,77 @@ cifs_host_up() {
 # Q_SHARE_PATH, P_SHARE_PATH, CIFS_OPTS, TARGET_LABEL. Returns 1 if neither
 # server is reachable.
 
-# SERVER, Q_SHARE_PATH, P_SHARE_PATH, CIFS_OPTS and TARGET_LABEL are the
-# function's output: callers read them after it returns.
+# Stierne kan overskrives, så testene ikke læser maskinens egne filer.
+DTU_DRIVES_CONF="${DTU_DRIVES_CONF:-/etc/dtu-setup/drives.conf}"
+DTU_FSTAB="${DTU_FSTAB:-/etc/fstab}"
+
+# drives_conf_set KEY VALUE
+# Sætter én nøgle i drives.conf og lader resten stå. Gør intet, hvis filen
+# ikke findes: den skrives af qdrive.sh, og uden den er maskinen ikke sat op.
+# Værdien går ikke gennem sed, fordi share-navne kan indeholde '$' og '/'.
+drives_conf_set() {
+  local key="$1" val="$2" f="$DTU_DRIVES_CONF" tmp
+  [[ -f "$f" ]] || return 0
+  tmp="$(mktemp "${f}.XXXXXX")" || return 0
+  grep -v "^${key}=" "$f" > "$tmp" || true
+  printf '%s=%s\n' "$key" "$val" >> "$tmp"
+  chmod 644 "$tmp"
+  mv -f "$tmp" "$f"
+  return 0
+}
+
+# sustain_qumulo_q_share
+# Navnet på Qumulo-sharen til Q-drevet, eller tom hvis det ikke kendes.
+#
+# Profilen er det rigtige sted for det, men siden 24/8 2026 gættes navnet ikke
+# længere i koden, og Sustain-profilen i drift manglede nøglen. Så faldt hver
+# maskine tilbage til DFS-roden, hvor P-drevet altid fejler med "permission
+# denied", og netværks-hook'en skrev fstab om til DFS-roden ved første
+# netskift. Derfor bruges også det, maskinen selv har kørt med:
+#   1. SITE_SUSTAIN_Q_SHARE_QUMULO fra profilen.
+#   2. Q_SHARE_QUMULO i drives.conf, som gemmes hver gang Qumulo vælges, så
+#      navnet overlever et ophold på et net, hvor Qumulo ikke kan nås.
+#   3. Q-drevets linje i fstab, når den peger på Qumulo-serveren.
+sustain_qumulo_q_share() {
+  local v="${SITE_SUSTAIN_Q_SHARE_QUMULO:-}"
+  if [[ -z "$v" ]]; then
+    v="$(sed -n 's/^Q_SHARE_QUMULO=//p' "$DTU_DRIVES_CONF" 2>/dev/null | head -1)"
+  fi
+  if [[ -z "$v" && -n "${SITE_FILE_SERVER_QUMULO:-}" ]]; then
+    v="$(awk -v pre="//${SITE_FILE_SERVER_QUMULO}/" \
+           '$2=="/mnt/Qdrev" && $3=="cifs" && index($1, pre)==1 { print substr($1, length(pre)+1); exit }' \
+           "$DTU_FSTAB" 2>/dev/null)"
+  fi
+  if site_is_placeholder "$v"; then v=""; fi
+  printf '%s' "$v"
+}
+
+# SERVER, Q_SHARE_PATH, P_SHARE_PATH, CIFS_OPTS, TARGET_LABEL and QUMULO_SHARE
+# are the function's output: callers read them after it returns. QUMULO_SHARE
+# is the Qumulo share if known, whatever the target, so callers can save it
+# before they rewrite the fstab line it may have been read from.
 # shellcheck disable=SC2034
 sustain_pick_target() {
-  local user="$1"
+  local user="$1" q_share
   # Called from qdrive.sh, dtu-drives-reselect.sh and deploy-drives-autoswitch.sh.
   # Guard here as well so every caller gets the actionable message rather than
   # "neither server is reachable" when the real problem is a missing site.conf.
   site_require SITE_FILE_SERVER
-  # Only usable when both the Qumulo host and its share names are configured;
+  # Only usable when both the Qumulo host and its share names are known;
   # otherwise fall through to the DFS root rather than mounting a guessed path.
-  if [[ -n "${SITE_FILE_SERVER_QUMULO:-}" && -n "${SITE_SUSTAIN_Q_SHARE_QUMULO:-}" ]] \
+  q_share="$(sustain_qumulo_q_share)"
+  QUMULO_SHARE="$q_share"
+  if [[ -n "${SITE_FILE_SERVER_QUMULO:-}" && -n "$q_share" ]] \
      && cifs_host_up "$SITE_FILE_SERVER_QUMULO"; then
     SERVER="$SITE_FILE_SERVER_QUMULO"
-    Q_SHARE_PATH="$SITE_SUSTAIN_Q_SHARE_QUMULO"
-    P_SHARE_PATH="${SITE_SUSTAIN_P_SUBPATH_QUMULO}/${user}"
+    Q_SHARE_PATH="$q_share"
+    P_SHARE_PATH="${SITE_SUSTAIN_P_SUBPATH_QUMULO:-${q_share}/Personal}/${user}"
     CIFS_OPTS="vers=3.0,sec=ntlmssp,nosharesock,nodfs"
     TARGET_LABEL="qumulo-direct"
     return 0
+  fi
+  if [[ -n "${SITE_FILE_SERVER_QUMULO:-}" && -z "$q_share" ]]; then
+    warn "SITE_SUSTAIN_Q_SHARE_QUMULO mangler i site-profilen. Bruger DFS-roden, hvor P-drevet fejler med 'permission denied'. Tilføj nøglen til profilen." >&2
   fi
   if cifs_host_up "$SITE_FILE_SERVER"; then
     SERVER="$SITE_FILE_SERVER"
@@ -498,6 +556,30 @@ sustain_pick_target() {
     return 0
   fi
   return 1
+}
+
+# fstab_prune_backups FSTAB
+# Beholder de fem nyeste .bak-dtu-kopier. Hook'en skriver fstab om ved hvert
+# målskift, altså flere gange om dagen på en bærbar. Tidsstemplet i navnet er
+# ældst først, når skallen sorterer.
+fstab_prune_backups() {
+  local all=("$1".bak-dtu-*)
+  if (( ${#all[@]} > 5 )); then
+    rm -f -- "${all[@]:0:${#all[@]}-5}"
+  fi
+  return 0
+}
+
+# cifs_tighten_fstab FSTAB
+# Retter drev, der blev sat op før CIFS_OWNER_ONLY fandtes. Kun vores egne
+# mountpoints: et drev, nogen selv har tilføjet, kan være delt med vilje.
+cifs_tighten_fstab() {
+  local f="$1" ours='[[:space:]]/mnt/(Qdrev|Personal|Mdrev|Odrev)[[:space:]]+cifs[[:space:]]'
+  grep -E "$ours" "$f" 2>/dev/null | grep -qE 'dir_mode=0770|file_mode=0660' || return 0
+  cp -a "$f" "${f}.bak-dtu-$(date +%Y%m%d%H%M%S)" || return 1
+  sed -i -E "\\#${ours}#{s/dir_mode=0770/dir_mode=0700/; s/file_mode=0660/file_mode=0600/}" "$f"
+  fstab_prune_backups "$f"
+  ok "Network drives are now only accessible to their owner (from the next time they are mounted)."
 }
 
 # sustain_write_fstab MOUNTPOINT P_MOUNTPOINT CREDS_FILE UID GID
@@ -514,13 +596,22 @@ sustain_write_fstab() {
   # NetworkManager dispatcher hook, i.e. unattended on every network change —
   # a bad edit there would otherwise be unrecoverable at the next boot.
   cp -a "$fstab" "${fstab}.bak-dtu-$(date +%Y%m%d%H%M%S)" 2>/dev/null || true
+  fstab_prune_backups "$fstab"
+
+  # Automount'en skal væk, før mapperne røres. Er den armet mod et mål, der
+  # ikke virker, forsøger mkdir/chown at montere det, og mkdir -p fejler med
+  # "Already exists" (set på SUS-EL-MPARK1 8/12 2026). Det er netop den
+  # tilstand, reparationen og netværks-hook'en kaldes for at rette. Kalderne
+  # arm'er igen med cifs_start_automount bagefter.
+  cifs_stop_automount "$mp"
+  cifs_stop_automount "$p_mp"
 
   mkdir -p "$mp" "$p_mp"
   chown "$uid:$gid" "$mp" "$p_mp"
-  chmod 0770 "$mp" "$p_mp"
+  chmod 0700 "$mp" "$p_mp"
 
-  local q_line="//${SERVER}/${Q_SHARE_PATH}  ${mp}  cifs  credentials=${creds},iocharset=utf8,uid=${uid},gid=${gid},dir_mode=0770,file_mode=0660,${CIFS_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
-  local p_line="//${SERVER}/${P_SHARE_PATH}  ${p_mp}  cifs  credentials=${creds},iocharset=utf8,uid=${uid},gid=${gid},dir_mode=0770,file_mode=0660,${CIFS_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
+  local q_line="//${SERVER}/${Q_SHARE_PATH}  ${mp}  cifs  credentials=${creds},iocharset=utf8,uid=${uid},gid=${gid},${CIFS_OWNER_ONLY},${CIFS_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
+  local p_line="//${SERVER}/${P_SHARE_PATH}  ${p_mp}  cifs  credentials=${creds},iocharset=utf8,uid=${uid},gid=${gid},${CIFS_OWNER_ONLY},${CIFS_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
 
   sed -i "\|[[:space:]]${mp}[[:space:]].*cifs|d" "$fstab" 2>/dev/null || true
   sed -i "\|[[:space:]]${p_mp}[[:space:]].*cifs|d" "$fstab" 2>/dev/null || true
@@ -541,10 +632,12 @@ sustain_write_fstab() {
 cifs_setup_share() {
   local server="$1" path="$2" mp="$3" creds="$4" uid="$5" gid="$6"
   local fstab="/etc/fstab"
+  # Samme grund som i sustain_write_fstab: ingen armet automount under mkdir.
+  cifs_stop_automount "$mp"
   mkdir -p "$mp"
   chown "$uid:$gid" "$mp"
-  chmod 0770 "$mp"
-  local line="//${server}/${path}  ${mp}  cifs  credentials=${creds},uid=${uid},gid=${gid},dir_mode=0770,file_mode=0660,${CIFS_MOUNT_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
+  chmod 0700 "$mp"
+  local line="//${server}/${path}  ${mp}  cifs  credentials=${creds},uid=${uid},gid=${gid},${CIFS_OWNER_ONLY},${CIFS_MOUNT_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
   sed -i "\|[[:space:]]${mp}[[:space:]].*cifs|d" "$fstab" 2>/dev/null || true
   printf '%s\n' "$line" >> "$fstab"
   if mount | grep -qE "[[:space:]]${mp}[[:space:]]"; then

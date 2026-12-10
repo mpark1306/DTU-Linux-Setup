@@ -211,7 +211,7 @@ class TestDriveAutoswitchHook(unittest.TestCase):
         """NetworkManager venter på dispatcher-scripts. Kører reselect i
         forgrunden, holdes hele netværksskiftet tilbage af en CIFS-probe."""
         code = strip_comments(self.deploy)
-        self.assertIn("flock -n", code, "uden flock hober kørsler sig op")
+        self.assertIn("flock -w", code, "uden flock kører to på én gang")
         self.assertRegex(code, r"\) >> [^\n]*\.log 2>&1 &",
                          "hook'ens arbejde køres ikke i baggrunden")
 
@@ -441,7 +441,10 @@ class TestDrivesNotification(unittest.TestCase):
     def test_the_hook_does_not_sleep_for_seconds(self):
         m = re.search(r"cat > \"\$DISPATCHER_HOOK\" <<HOOK\n(.*?)\nHOOK\n",
                       self.deploy, re.DOTALL)
-        for sleep in re.findall(r"sleep (\d+)", m.group(1)):
+        # Kun før første forsøg. Bagefter er automount'en slået fra, og så
+        # fryser ventetiden ikke noget.
+        before = m.group(1).split("dtu-drives-reselect.sh")[0]
+        for sleep in re.findall(r"sleep (\d+)", before):
             with self.subTest(sleep=sleep):
                 self.assertLessEqual(int(sleep), 1)
 
@@ -536,6 +539,55 @@ class TestAutomountIsDisarmedWhenUnreachable(unittest.TestCase):
         qdrive = strip_comments(read(SCRIPTS / "ubuntu" / "qdrive.sh"))
         head = qdrive.split("exit 0")[0]
         self.assertLess(head.index("drives.conf"), head.index("deploy-drives-autoswitch"))
+
+
+class TestMountpointsAreDisarmedBeforeTheyAreTouched(unittest.TestCase):
+    """På SUS-EL-MPARK1 (8/12 2026) stoppede reparationen med "mkdir:
+    Already exists". Automount'en var armet mod et mål, der ikke virkede, så
+    mkdir -p på mountpointet forsøgte at montere det og fejlede. Det er netop
+    den tilstand, reparationen og netværks-hook'en findes for at rette."""
+
+    def setUp(self):
+        self.common = strip_comments(read(SCRIPTS / "common.sh"))
+
+    def _body(self, func: str) -> str:
+        return self.common.split(f"{func}() {{")[1].split("\n}")[0]
+
+    def test_fstab_writers_stop_the_automount_before_mkdir(self):
+        for func in ("sustain_write_fstab", "cifs_setup_share"):
+            with self.subTest(func=func):
+                body = self._body(func)
+                self.assertIn("cifs_stop_automount", body)
+                self.assertLess(body.index("cifs_stop_automount"), body.index("mkdir"))
+
+    def test_qdrive_stops_the_automount_before_mkdir(self):
+        qdrive = strip_comments(read(SCRIPTS / "ubuntu" / "qdrive.sh"))
+        sustain = qdrive.split('echo "[2/8] Creating mountpoints..."')[1]
+        self.assertLess(sustain.index("cifs_stop_automount"), sustain.index("mkdir"))
+
+
+class TestQumuloShareIsRemembered(unittest.TestCase):
+    """Sustain-profilen i drift manglede SITE_SUSTAIN_Q_SHARE_QUMULO. Så
+    faldt hver kørsel tilbage til DFS-roden, hvor P-drevet altid fejler.
+    Navnet gemmes derfor i drives.conf, hver gang Qumulo vælges, så det kan
+    findes igen efter et ophold på et net uden Qumulo."""
+
+    def test_every_writer_of_the_target_records_the_share(self):
+        for rel in ("dtu-drives-reselect.sh", "repair-pdrive.sh", "ubuntu/qdrive.sh"):
+            with self.subTest(script=rel):
+                self.assertIn("Q_SHARE_QUMULO", strip_comments(read(SCRIPTS / rel)))
+
+    def test_the_picker_reads_the_remembered_share(self):
+        common = strip_comments(read(SCRIPTS / "common.sh"))
+        picker = common.split("sustain_pick_target() {")[1].split("\n}")[0]
+        self.assertIn("sustain_qumulo_q_share", picker)
+
+    def test_reselect_records_it_before_the_unchanged_target_exit(self):
+        """Maskiner, der kører med Qumulo i dag, rammer exit 0 for "uændret
+        mål". Står gemningen efter den, får de aldrig navnet gemt."""
+        reselect = strip_comments(read(SCRIPTS / "dtu-drives-reselect.sh"))
+        self.assertLess(reselect.index("drives_conf_set Q_SHARE_QUMULO"),
+                        reselect.index('"$TARGET_LABEL" == "$PREV_TARGET"'))
 
 
 class TestDesktopEntries(unittest.TestCase):

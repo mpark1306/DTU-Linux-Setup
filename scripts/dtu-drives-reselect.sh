@@ -14,7 +14,23 @@
 ###############################################################################
 set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-source "${SCRIPT_DIR}/common.sh"
+
+# common.sh læser kun afdelingens profil, når DTU_DEPARTMENT er sat, og det er
+# den ikke, når NetworkManager eller menupunktet kalder.
+DRIVES_CONF="${DTU_DRIVES_CONF:-/etc/dtu-setup/drives.conf}"
+if [[ -z "${DTU_DEPARTMENT:-}" ]]; then
+  DTU_DEPARTMENT="$(sed -n 's/^DEPARTMENT=//p' "$DRIVES_CONF" 2>/dev/null | head -1)" || true
+fi
+export DTU_DEPARTMENT
+
+# I repoet ligger common.sh ved siden af. Installeret ligger scriptet i
+# /usr/local/bin og hjælperne i /usr/local/lib/dtu-setup.
+if [[ -r "${SCRIPT_DIR}/common.sh" ]]; then
+  source "${SCRIPT_DIR}/common.sh"
+else
+  # shellcheck source=common.sh
+  source "${SCRIPT_DIR}/../lib/dtu-setup/common.sh"
+fi
 
 LOG="/var/log/dtu-drives-reselect.log"
 log() { echo "$(date '+%F %T'): $*" >> "$LOG" 2>/dev/null || true; }
@@ -36,7 +52,6 @@ if [[ $EUID -ne 0 ]]; then
   exit 1
 fi
 
-DRIVES_CONF="/etc/dtu-setup/drives.conf"
 [[ -f "$DRIVES_CONF" ]] || exit 0
 
 # conf_value NØGLE — værdien, eller tom hvis nøglen ikke står der.
@@ -171,6 +186,14 @@ if ! sustain_pick_target "$USERNAME"; then
     fi
   done
   exit "$EX_NO_TARGET"
+fi
+
+# Huskes hver gang navnet kendes, også når målet er DFS eller intet ændres.
+# Kendes det kun fra fstab, forsvinder det, når fstab skrives om nedenfor, og
+# så finder maskinen aldrig tilbage til Qumulo (se sustain_qumulo_q_share i
+# common.sh).
+if [[ -n "$QUMULO_SHARE" && "$(conf_value Q_SHARE_QUMULO)" != "$QUMULO_SHARE" ]]; then
+  drives_conf_set Q_SHARE_QUMULO "$QUMULO_SHARE"
 fi
 
 # Uændret mål er ikke i sig selv grund til at gøre ingenting: er automount'en

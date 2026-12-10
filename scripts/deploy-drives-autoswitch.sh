@@ -26,6 +26,9 @@ chmod 755 "$RESELECT_SCRIPT"
 # Begge scripts skal ligge på en fast sti: dispatcheren og menupunktet kører
 # dem, og hverken NetworkManager eller pkexec kender repoets mappestruktur.
 install -m 755 "$RESELECT_SCRIPT" /usr/local/bin/dtu-drives-reselect.sh
+# Reselect bruger funktionerne i common.sh. Uden den her linje stoppede hook'en,
+# menupunktet og notifikationens knap på linje 17, på hver maskine siden v1.4.0.
+install -D -m 644 "${SCRIPT_DIR}/common.sh" /usr/local/lib/dtu-setup/common.sh
 NOTIFY_SCRIPT=/usr/local/bin/dtu-drives-notify.sh
 install -m 755 "${SCRIPT_DIR}/dtu-drives-notify.sh" "$NOTIFY_SCRIPT"
 
@@ -36,6 +39,10 @@ if [[ -f "${SCRIPT_DIR}/dtu-drives-refresh.desktop" ]]; then
         /usr/share/applications/dtu-drives-refresh.desktop
     update-desktop-database /usr/share/applications 2>/dev/null || true
 fi
+
+# Før NetworkManager-tjekket: gælder også en maskine uden dispatcher.
+cifs_tighten_fstab /etc/fstab
+systemctl daemon-reload 2>/dev/null || true
 
 DISPATCHER_DIR="/etc/NetworkManager/dispatcher.d"
 DISPATCHER_HOOK="${DISPATCHER_DIR}/91-dtu-drives"
@@ -65,7 +72,9 @@ cat > "$DISPATCHER_HOOK" <<HOOK
 #      hvilket er præcis den frysning det hele findes for at undgå.
 #
 # Nu: kør reselect ved hvert skift, men i baggrunden og under flock, så
-# dispatcheren ikke venter og events ikke hober sig op. Scriptet laver selv
+# dispatcheren ikke venter og to kørsler ikke skriver i fstab på én gang. En
+# hændelse venter på sin tur og smides ikke væk: går man fra kabel til WiFi,
+# kommer "up" mens kørslen for "down" stadig leder. Scriptet laver selv
 # sine egne billige tjek og afslutter med det samme når intet skal ændres.
 # Notifikationen sendes kun når reselect siger 75 — "jeg prøvede, og der er
 # stadig intet mål der svarer" — frem for ved hvert netværksskift.
@@ -74,6 +83,7 @@ cat > "$DISPATCHER_HOOK" <<HOOK
 # cifs-linje i fstab, så en maskine med drev på to forskellige servere fik
 # kun den ene testet.
 ACTION="\$2"
+RETRY_AFTER=15
 case "\$ACTION" in
   up|down|vpn-up|vpn-down) ;;
   *) exit 0 ;;
@@ -82,11 +92,24 @@ esac
 (
   sleep 1                      # lige nok til at ruten er sat
 
-  flock -n /var/lock/dtu-drives-reselect.lock /usr/local/bin/dtu-drives-reselect.sh
+  reselect() {
+    flock -w 60 /var/lock/dtu-drives-reselect.lock /usr/local/bin/dtu-drives-reselect.sh
+  }
+  reselect
   RC=\$?
 
-  # Kun 75. En optaget lås giver 1 fra flock, og det betyder at en anden
-  # kørsel er i gang lige nu — ikke at der mangler et mål at montere fra.
+  # Kun 75. Fik vi ikke låsen, giver flock 1, og det betyder ikke at der
+  # mangler et mål at montere fra.
+  [ "\$RC" -eq 75 ] || exit 0
+
+  # Mellem to net er der altid et øjeblik, hvor intet svarer. Prøv igen, før
+  # brugeren får besked. Drevene er allerede slået fra, så imens fryser intet.
+  # Venter en anden hændelse allerede, klarer den både forsøget og beskeden.
+  exec 9> /var/lock/dtu-drives-notify.lock
+  flock -n 9 || exit 0
+  sleep "\$RETRY_AFTER"
+  reselect 9>&-
+  RC=\$?
   [ "\$RC" -eq 75 ] || exit 0
 
   # Der er stadig ingen server der svarer. Sig det til dem der er logget ind
@@ -106,7 +129,7 @@ esac
     done | sort -u
   ); do
     [ -n "\$u" ] || continue
-    "${NOTIFY_SCRIPT}" "\$u" &
+    "${NOTIFY_SCRIPT}" "\$u" 9>&- &
   done
 ) >> /var/log/dtu-drives-reselect.log 2>&1 &
 HOOK
