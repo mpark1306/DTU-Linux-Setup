@@ -138,8 +138,51 @@ polkit.addRule(function(action, subject) {
         return polkit.Result.YES;
     }
 
-    // ── NetworkManager (WiFi, VPN, wired) ───────────────────────────────
-    if (id.indexOf("org.freedesktop.NetworkManager.") === 0) {
+    // ── NetworkManager, PackageKit, Flatpak ──────────────────────────────
+    // Full action names, never a prefix. A prefix here used to cover
+    //   packagekit.package-install-untrusted   a local .deb whose install
+    //                                          scripts run as root
+    //   NetworkManager.settings.modify.system  which also lets the caller
+    //                                          read the stored Wi-Fi password
+    // Whatever is not listed falls through to polkit's own default, which
+    // asks for an administrator.
+    var allowed = [
+        // Connect, disconnect, and create connections of their own
+        "org.freedesktop.NetworkManager.network-control",
+        "org.freedesktop.NetworkManager.settings.modify.own",
+        "org.freedesktop.NetworkManager.wifi.scan",
+        "org.freedesktop.NetworkManager.wifi.share.open",
+        "org.freedesktop.NetworkManager.wifi.share.protected",
+        "org.freedesktop.NetworkManager.enable-disable-network",
+        "org.freedesktop.NetworkManager.enable-disable-wifi",
+        "org.freedesktop.NetworkManager.enable-disable-wwan",
+        "org.freedesktop.NetworkManager.enable-disable-connectivity-check",
+        "org.freedesktop.NetworkManager.enable-disable-statistics",
+        "org.freedesktop.NetworkManager.sleep-wake",
+
+        // Install and update from the sources the machine already trusts.
+        // Not removal: that would include Defender.
+        "org.freedesktop.packagekit.package-install",
+        "org.freedesktop.packagekit.package-reinstall",
+        "org.freedesktop.packagekit.package-eula-accept",
+        "org.freedesktop.packagekit.system-sources-refresh",
+        "org.freedesktop.packagekit.system-update",
+        "org.freedesktop.packagekit.trigger-offline-update",
+        "org.freedesktop.packagekit.clear-offline-update",
+        "org.freedesktop.packagekit.cancel-foreign",
+
+        // Apps from the configured remotes, not new remotes or bundles
+        "org.freedesktop.Flatpak.app-install",
+        "org.freedesktop.Flatpak.app-update",
+        "org.freedesktop.Flatpak.app-uninstall",
+        "org.freedesktop.Flatpak.runtime-install",
+        "org.freedesktop.Flatpak.runtime-update",
+        "org.freedesktop.Flatpak.runtime-uninstall",
+        "org.freedesktop.Flatpak.appstream-update",
+        "org.freedesktop.Flatpak.metadata-update",
+        "org.freedesktop.Flatpak.update-remote"
+    ];
+    if (allowed.indexOf(id) !== -1) {
         return polkit.Result.YES;
     }
 
@@ -148,17 +191,6 @@ polkit.addRule(function(action, subject) {
         id.indexOf("org.freedesktop.login1.reboot")     === 0 ||
         id.indexOf("org.freedesktop.login1.suspend")    === 0 ||
         id.indexOf("org.freedesktop.login1.hibernate")  === 0) {
-        return polkit.Result.YES;
-    }
-
-    // ── PackageKit: refresh, update, install, remove ─────────────────────
-    // Domain users can install/remove software without an admin prompt.
-    if (id.indexOf("org.freedesktop.packagekit.") === 0) {
-        return polkit.Result.YES;
-    }
-
-    // ── Flatpak ──────────────────────────────────────────────────────────
-    if (id.indexOf("org.freedesktop.Flatpak.") === 0) {
         return polkit.Result.YES;
     }
 
@@ -207,5 +239,7 @@ systemctl restart polkit
 sleep 1
 
 ok "PolicyKit configured for ${ADMIN_GROUP} + Domain Users."
-echo "    Domain users can install packages, mount USB, manage WiFi, etc. without password prompts."
+echo "    Domain users can install and update from the configured sources, mount USB and"
+echo "    use WiFi without a password prompt. Local package files, new sources, removing"
+echo "    packages and machine-wide network connections need an administrator."
 echo "    Log out and back in for full effect."
