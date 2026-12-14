@@ -10,6 +10,7 @@ from __future__ import annotations
 import unittest
 
 from dtu_sustain_setup.batch import (
+    DEFERRED_INFO_MESSAGE,
     DEFERRED_MODULE_IDS,
     BatchQueue,
     admin_batch_modules,
@@ -42,6 +43,18 @@ class TestBatchSelection(unittest.TestCase):
         """Enrolling TPM2 changes how the disk unlocks — never as a side effect."""
         self.assertNotIn("tpm2-enroll", {m.id for m in admin_batch_modules(MODULES)})
         self.assertNotIn("tpm2-enroll", {m.id for m in user_batch_modules(MODULES)})
+
+    def test_tpm2_rebind_never_runs_in_a_bulk_run(self) -> None:
+        """Det reparerer en binding efter en firmware-opdatering. På en ny
+        maskine er der ingen binding og intet clevis, og Run All stoppede med
+        "'clevis' is missing" (HP ZBook, 11/12 2026). Og som Auto-Unlock
+        ændrer det, hvordan disken låses op."""
+        for batch in (admin_batch_modules(MODULES), user_batch_modules(MODULES)):
+            self.assertNotIn("tpm2-rebind", {m.id for m in batch})
+
+    def test_the_skip_message_mentions_the_rebind(self) -> None:
+        """Den, der kører Run All, skal kunne se, at det ikke blev kørt."""
+        self.assertIn("Re-bind", DEFERRED_INFO_MESSAGE)
 
     def test_admin_batch_includes_first_login_deploy(self) -> None:
         """The deferred modules only ever run if this one was installed."""

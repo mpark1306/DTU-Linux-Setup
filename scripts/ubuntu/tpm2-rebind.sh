@@ -58,14 +58,15 @@ trap cleanup EXIT
 # cannot answer.
 find_luks_devices() {
     local devs=()
-    if [[ -r /etc/crypttab ]]; then
+    local crypttab="${DTU_CRYPTTAB:-/etc/crypttab}"
+    if [[ -r "$crypttab" ]]; then
         while read -r _name source _rest; do
             [[ "$_name" == \#* || -z "$_name" ]] && continue
             case "$source" in
                 UUID=*) source="/dev/disk/by-uuid/${source#UUID=}" ;;
             esac
             [[ -b "$source" ]] && devs+=("$(readlink -f "$source")")
-        done < /etc/crypttab
+        done < "$crypttab"
     fi
     if (( ${#devs[@]} == 0 )); then
         while read -r dev; do
@@ -155,12 +156,14 @@ echo "    LUKS devices: ${LUKS_DEVS[*]}"
 # ─── 2. Which bindings are actually dead ────────────────────────────────────
 echo "[2/4] Testing the existing bindings..."
 BROKEN=()
+BOUND=0
 for dev in "${LUKS_DEVS[@]}"; do
     slot="$(tpm2_slot "$dev")"
     if [[ -z "$slot" ]]; then
         echo "    ${dev}: no TPM2 binding. Use the TPM2 Auto-Unlock module."
         continue
     fi
+    BOUND=$((BOUND + 1))
     if binding_works "$dev"; then
         echo "    ${dev}: the binding works, nothing to do."
     else
@@ -168,6 +171,15 @@ for dev in "${LUKS_DEVS[@]}"; do
         BROKEN+=("$dev")
     fi
 done
+
+# Uden en eneste binding er der intet at reparere, og maskinen beder stadig om
+# adgangskoden. Det sagde modulet ikke: det meldte "Every binding works".
+if (( BOUND == 0 )); then
+    die "No disk has a TPM2 binding, so there is nothing to re-bind.
+
+       The machine asks for the disk passphrase at boot. To make it unlock by
+       itself, run the TPM2 Auto-Unlock module."
+fi
 
 if (( ${#BROKEN[@]} == 0 )); then
     rm -f "$STATE_FILE"

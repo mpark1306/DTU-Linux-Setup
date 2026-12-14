@@ -22,8 +22,11 @@ from .modules import ModuleDef
 # admin doing the install does not have — they run from the first-login dialog
 # instead. tpm2-enroll is excluded for a different reason: it changes how the
 # disk unlocks at boot, so it must be a deliberate click, never a side effect
-# of a bulk run.
-DEFERRED_MODULE_IDS = frozenset({"qdrive", "followme", "wifi", "tpm2-enroll"})
+# of a bulk run. tpm2-rebind likewise, and it only repairs a binding after a
+# firmware update: on a new machine there is none and clevis is not installed,
+# so Run All stopped there with "'clevis' is missing" (11 Dec 2026).
+DEFERRED_MODULE_IDS = frozenset(
+    {"qdrive", "followme", "wifi", "tpm2-enroll", "tpm2-rebind"})
 
 DEFERRED_INFO_MESSAGE = (
     "The following modules will be skipped and run automatically\n"
@@ -32,7 +35,8 @@ DEFERRED_INFO_MESSAGE = (
     "  • FollowMe Printers\n"
     "  • DTUSecure WiFi\n\n"
     "Optional security modules skipped in Run All:\n\n"
-    "  • TPM2 Auto-Unlock (run manually if needed)\n\n"
+    "  • TPM2 Auto-Unlock (run manually if needed)\n"
+    "  • TPM2 Re-bind (only after a firmware update)\n\n"
     "Make sure 'First-Login Setup' is included in the run."
 )
 
