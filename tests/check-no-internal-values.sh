@@ -32,7 +32,7 @@ good() { printf '  \033[0;32m✓\033[0m %s\n' "$1"; }
 # Values that are the same at every DTU site and already public.
 APPROVED_VALUES=(
   "WIN.DTU.DK" "win.dtu.dk" "@win.dtu.dk"
-  "DTUSecure"
+  "DTUSecure" "DTUsecure"
   "https://webprint.dtu.dk"
   "https://serviceportal.dtu.dk"
   "ait@dtu.dk"

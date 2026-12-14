@@ -72,7 +72,7 @@ SITE_PRINT_SERVER="<print-server>"               # CUPS/SMB FollowMe (Sustain)
 SITE_WEBPRINT_URL="https://webprint.dtu.dk"      # WebPrint webapp (AIT)
 
 # ─── WiFi (DTUSecure / WPA2-Enterprise) ──────────────────────────────────────
-SITE_WIFI_SSID="DTUSecure"
+SITE_WIFI_SSID="DTUsecure"
 
 SITE_WIFI_IDENTITY_SUFFIX="@win.dtu.dk"          # appended to DTU_USERNAME
 # Domain the RADIUS server's certificate must end in, e.g. "radius.example.dk".

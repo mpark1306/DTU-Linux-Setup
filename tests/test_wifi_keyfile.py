@@ -184,3 +184,37 @@ class TestReplacesEveryOldProfile(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestTheNetworksOwnSpelling(unittest.TestCase):
+    """Nettet hedder "DTUsecure", og standardværdien var "DTUSecure". Et
+    WiFi-navn skelner mellem store og små bogstaver, så profilen forbandt
+    aldrig af sig selv (HP ZBook, 14/12 2026)."""
+
+    def resolve(self, wanted: str, visible: list[str]) -> str:
+        tmp = Path(tempfile.mkdtemp(prefix="dtu-ssid-"))
+        nmcli = tmp / "nmcli"
+        nmcli.write_text("#!/bin/sh\nprintf '%s\\n' " +
+                         " ".join(f"'{v}'" for v in visible) + "\n")
+        nmcli.chmod(0o755)
+        proc = subprocess.run(
+            ["bash", "-c", f'DTU_WIFI_SOURCE_ONLY=1 source "{WIFI}"; visible_ssid "$1"', "_", wanted],
+            capture_output=True, text=True,
+            env={**os.environ, "PATH": f"{tmp}:{os.environ['PATH']}", "SITE_CONF": "/findes/ikke"})
+        return proc.stdout.strip()
+
+    def test_the_visible_spelling_wins(self):
+        self.assertEqual(self.resolve("DTUSecure", ["eduroam", "DTUsecure"]), "DTUsecure")
+
+    def test_out_of_range_the_configured_name_is_kept(self):
+        self.assertEqual(self.resolve("DTUsecure", ["eduroam"]), "DTUsecure")
+
+    def test_a_different_network_is_not_picked(self):
+        self.assertEqual(self.resolve("DTUsecure", ["DTUsecure-guest"]), "DTUsecure")
+
+    def test_the_default_is_the_real_name(self):
+        out = subprocess.run(
+            ["bash", "-c", f'source "{REPO}/scripts/common.sh" >/dev/null; printf %s "$SITE_WIFI_SSID"'],
+            capture_output=True, text=True,
+            env={**os.environ, "SITE_CONF": "/findes/ikke"}).stdout
+        self.assertEqual(out, "DTUsecure")

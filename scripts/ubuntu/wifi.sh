@@ -81,6 +81,18 @@ write_wifi_keyfile() {
   )
 }
 
+# visible_ssid NAME
+# Navnet med den stavemåde, nettet selv sender, hvis et net med samme navn
+# uden hensyn til store og små bogstaver er synligt. Ellers NAME uændret.
+# WiFi-navne skelner mellem store og små bogstaver: standardværdien var
+# "DTUSecure", nettet hedder "DTUsecure", og profilen forbandt aldrig.
+visible_ssid() {
+  local wanted="$1" seen
+  # || true: intet synligt net er et gyldigt svar, ikke en fejl under set -e.
+  seen="$(nmcli -t -f SSID device wifi list 2>/dev/null | grep -ixF -- "$wanted" | head -1)" || true
+  printf '%s' "${seen:-$wanted}"
+}
+
 # Tests source this file for the functions above and stop here.
 if [[ -n "${DTU_WIFI_SOURCE_ONLY:-}" ]]; then
   return 0 2>/dev/null || exit 0
@@ -95,7 +107,10 @@ if [[ -z "${DTU_USERNAME:-}" || -z "${DTU_PASSWORD:-}" ]]; then
   exit 1
 fi
 
-SSID="${SITE_WIFI_SSID}"
+SSID="$(visible_ssid "${SITE_WIFI_SSID}")"
+if [[ "$SSID" != "$SITE_WIFI_SSID" ]]; then
+  warn "The network is called '${SSID}', not '${SITE_WIFI_SSID}'. Using '${SSID}'; fix SITE_WIFI_SSID in the site profile."
+fi
 WIFI_USER="${DTU_WIFI_USER:-$DTU_USERNAME}"
 WIFI_USER="${WIFI_USER%%@*}"
 IDENTITY="${WIFI_USER}${SITE_WIFI_IDENTITY_SUFFIX}"

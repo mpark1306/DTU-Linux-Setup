@@ -51,7 +51,7 @@ check "placeholder-hostname tømmes"  ""                  "$(with_conf "$TMP/mix
 check "ægte printserver bevares"     "print.example.invalid" "$(with_conf "$TMP/mixed.conf" 'printf "%s" "$SITE_PRINT_SERVER"')"
 check "placeholder-i-URL tømmes"     ""                  "$(with_conf "$TMP/mixed.conf" 'printf "%s" "$SITE_DEFENDER_ONBOARDING_URL"')"
 check "ægte admingruppe bevares"     "Real-Admins.invalid"       "$(with_conf "$TMP/mixed.conf" 'printf "%s" "$SITE_AD_ADMIN_GROUP"')"
-check "site-uafhængig default sat"   "DTUSecure"         "$(with_conf "$TMP/mixed.conf" 'printf "%s" "$SITE_WIFI_SSID"')"
+check "site-uafhængig default sat"   "DTUsecure"         "$(with_conf "$TMP/mixed.conf" 'printf "%s" "$SITE_WIFI_SSID"')"
 check "SITE_CONF_LOADED sat"         "$TMP/mixed.conf"   "$(with_conf "$TMP/mixed.conf" 'printf "%s" "$SITE_CONF_LOADED"')"
 
 echo

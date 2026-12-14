@@ -59,6 +59,15 @@ system" til sidst i en installation, og står der `cryptsetup", "close", ""`
 lige før i installerens log, så er installationen færdig. Det er en kendt
 fejl i Kubuntus installer, og installationstjekket genkender den.
 
+- **DTUsecure forbandt aldrig automatisk.** Nettet hedder `DTUsecure`, men
+  standardværdien og profilerne sagde `DTUSecure`, og et WiFi-navn skelner
+  mellem store og små bogstaver. Standardværdien er rettet, og WiFi-modulet
+  bruger nu den stavemåde, nettet selv sender, når det er synligt.
+
+  **For support:** ret `SITE_WIFI_SSID="DTUsecure"` i site-profilerne, og
+  kør DTUSecure WiFi-modulet igen på maskiner, der allerede er sat op. Det
+  finder den gamle profil uanset stavemåde og erstatter den.
+
 ### Sikkerhed
 
 - **Domænebrugere kunne installere enhver lokal pakkefil uden adgangskode,**

@@ -130,7 +130,9 @@ load_site_conf() {
   : "${SITE_SUSTAIN_Q_SHARE:=Qdrev/SUS}"
   : "${SITE_SUSTAIN_P_SUBPATH:=Qdrev/SUS/Personal}"
   : "${SITE_WEBPRINT_URL:=https://webprint.dtu.dk}"
-  : "${SITE_WIFI_SSID:=DTUSecure}"
+  # Stavet som nettet selv sender det: et WiFi-navn skelner mellem store og
+  # små bogstaver, og "DTUSecure" forbandt aldrig.
+  : "${SITE_WIFI_SSID:=DTUsecure}"
   : "${SITE_WIFI_IDENTITY_SUFFIX:=@win.dtu.dk}"
   # Tom som standard: det rigtige domaene er DTU's RADIUS-server, og den skal
   # komme fra site.conf, ikke gaettes her. Tom betyder at certifikatet ikke
