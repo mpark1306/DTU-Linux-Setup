@@ -233,7 +233,7 @@ chmod 600 "$CREDS_FILE"
 cifs_creds_drop_legacy "$USERNAME"
 
 echo "[4/8] Ensuring /etc/fstab entry for Q-Drive..."
-FSTAB_LINE="//${SERVER}/${SHARE_PATH}  ${MOUNTPOINT}  cifs  credentials=${CREDS_FILE},iocharset=utf8,uid=${UID_NUM},gid=${GID_NUM},${CIFS_OWNER_ONLY},${CIFS_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
+FSTAB_LINE="//${SERVER}/${SHARE_PATH}  ${MOUNTPOINT}  cifs  credentials=${CREDS_FILE},iocharset=utf8,uid=${UID_NUM},gid=${GID_NUM},${CIFS_OWNER_ONLY},${CIFS_LIVENESS},${CIFS_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
 
 # Remove any prior entry for this mountpoint or for the legacy DFS path.
 sed -i "\|[[:space:]]${MOUNTPOINT}[[:space:]].*cifs|d" "$FSTAB_FILE" 2>/dev/null || true
@@ -246,7 +246,7 @@ if mount | grep -qE "[[:space:]]${MOUNTPOINT}[[:space:]]"; then
 fi
 
 echo "[5/8] Ensuring /etc/fstab entry for P-Drive..."
-P_FSTAB_LINE="//${SERVER}/${P_SHARE_PATH}  ${P_MOUNTPOINT}  cifs  credentials=${CREDS_FILE},iocharset=utf8,uid=${UID_NUM},gid=${GID_NUM},${CIFS_OWNER_ONLY},${CIFS_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
+P_FSTAB_LINE="//${SERVER}/${P_SHARE_PATH}  ${P_MOUNTPOINT}  cifs  credentials=${CREDS_FILE},iocharset=utf8,uid=${UID_NUM},gid=${GID_NUM},${CIFS_OWNER_ONLY},${CIFS_LIVENESS},${CIFS_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
 
 sed -i "\|[[:space:]]${P_MOUNTPOINT}[[:space:]].*cifs|d" "$FSTAB_FILE" 2>/dev/null || true
 sed -i "\|//${SITE_FILE_SERVER}/${SITE_SUSTAIN_P_SUBPATH}/|d" "$FSTAB_FILE" 2>/dev/null || true

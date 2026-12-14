@@ -68,6 +68,13 @@ fejl i Kubuntus installer, og installationstjekket genkender den.
   kør DTUSecure WiFi-modulet igen på maskiner, der allerede er sat op. Det
   finder den gamle profil uanset stavemåde og erstatter den.
 
+- **En mappe, der var åben på et netværksdrev, kunne fryse i over tre
+  minutter,** når nettet forsvandt, fx i Dolphin. Drevene spørger nu serveren
+  hvert 10. sekund i stedet for hvert 60., så det er under et minut. Korte
+  udfald på op til 30 sekunder giver stadig ingen fejl, og drevet kommer
+  hurtigere tilbage. Maskiner, der allerede er sat op, får indstillingen,
+  når Network Drives eller `deploy-drives-autoswitch.sh` køres igen.
+
 ### Sikkerhed
 
 - **Domænebrugere kunne installere enhver lokal pakkefil uden adgangskode,**

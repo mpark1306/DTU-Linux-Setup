@@ -44,6 +44,10 @@ class TestDriveModes(unittest.TestCase):
     def assert_owner_only(self, line):
         self.assertIn("dir_mode=0700", line)
         self.assertIn("file_mode=0600", line)
+        # Målt i en VM 14/12 2026: med standarden (60) hang en åben mappe
+        # i 206 s, når serveren forsvandt, med 10 i 56 s. Udfald på 15 og
+        # 30 s gav ingen fejl med nogen af dem.
+        self.assertEqual(line.count("echo_interval=10"), 1, line)
 
     def test_q_and_p_drive(self):
         self.run_common('SERVER=s Q_SHARE_PATH=q P_SHARE_PATH=p CIFS_OPTS=serverino; '
@@ -79,6 +83,9 @@ class TestDriveModes(unittest.TestCase):
         self.run_common(f'cifs_tighten_fstab "{self.fstab}"')
         root, q, lab = self.fstab.read_text().splitlines()
         self.assert_owner_only(q)
+        # En anden kørsel må ikke tilføje den igen.
+        self.run_common(f'cifs_tighten_fstab "{self.fstab}"')
+        self.assertEqual(self.fstab.read_text().splitlines()[1], q)
         self.assertIn("credentials=/c", q)
         # Et drev, nogen selv har sat op, er ikke vores.
         self.assertEqual([root, lab], [old.splitlines()[0], old.splitlines()[2]])

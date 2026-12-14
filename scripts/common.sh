@@ -366,6 +366,13 @@ CIFS_SYSTEMD_OPTS="_netdev,nofail,x-systemd.automount,x-systemd.idle-timeout=600
 # og skrive i P- og M-drevet. Derfor kun ejeren.
 CIFS_OWNER_ONLY="dir_mode=0700,file_mode=0600"
 
+# Hvor ofte klienten spørger serveren, om den er der. Standarden er 60 s, og
+# en mappe, der var åben, da nettet forsvandt, hang så i op til 206 s (Dolphin
+# frøs på en HP ZBook 14/12 2026). Med 10 s: 56 s. Målt i en VM; udfald på 8,
+# 15 og 30 s gav ingen fejl med nogen af dem, og med 10 s kom drevet hurtigere
+# tilbage. Hook'en klarer nye adgange; det her er for det, der allerede er åbent.
+CIFS_LIVENESS="echo_interval=10"
+
 # ─── CIFS credentials file ──────────────────────────────────────────────────
 # The Sustain profile keeps ONE credentials file per user, shared by Q-Drive
 # and P-Drive and reused across targets: sustain_pick_target switches $SERVER
@@ -576,12 +583,17 @@ fstab_prune_backups() {
 # Retter drev, der blev sat op før CIFS_OWNER_ONLY fandtes. Kun vores egne
 # mountpoints: et drev, nogen selv har tilføjet, kan være delt med vilje.
 cifs_tighten_fstab() {
-  local f="$1" ours='[[:space:]]/mnt/(Qdrev|Personal|Mdrev|Odrev)[[:space:]]+cifs[[:space:]]'
-  grep -E "$ours" "$f" 2>/dev/null | grep -qE 'dir_mode=0770|file_mode=0660' || return 0
+  local f="$1" ours='[[:space:]]/mnt/(Qdrev|Personal|Mdrev|Odrev)[[:space:]]+cifs[[:space:]]' lines
+  lines="$(grep -E "$ours" "$f" 2>/dev/null)" || return 0
+  # Intet at gøre, når alle vores linjer allerede er rettet.
+  if ! grep -qE 'dir_mode=0770|file_mode=0660' <<<"$lines" \
+     && ! grep -qv 'echo_interval=' <<<"$lines"; then
+    return 0
+  fi
   cp -a "$f" "${f}.bak-dtu-$(date +%Y%m%d%H%M%S)" || return 1
-  sed -i -E "\\#${ours}#{s/dir_mode=0770/dir_mode=0700/; s/file_mode=0660/file_mode=0600/}" "$f"
+  sed -i -E "\\#${ours}#{s/dir_mode=0770/dir_mode=0700/; s/file_mode=0660/file_mode=0600/; /echo_interval=/!s/(credentials=[^,[:space:]]*)/\\1,${CIFS_LIVENESS}/}" "$f"
   fstab_prune_backups "$f"
-  ok "Network drives are now only accessible to their owner (from the next time they are mounted)."
+  ok "Network drives: owner-only access and a faster dead-server check (from the next time they are mounted)."
 }
 
 # sustain_write_fstab MOUNTPOINT P_MOUNTPOINT CREDS_FILE UID GID
@@ -612,8 +624,8 @@ sustain_write_fstab() {
   chown "$uid:$gid" "$mp" "$p_mp"
   chmod 0700 "$mp" "$p_mp"
 
-  local q_line="//${SERVER}/${Q_SHARE_PATH}  ${mp}  cifs  credentials=${creds},iocharset=utf8,uid=${uid},gid=${gid},${CIFS_OWNER_ONLY},${CIFS_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
-  local p_line="//${SERVER}/${P_SHARE_PATH}  ${p_mp}  cifs  credentials=${creds},iocharset=utf8,uid=${uid},gid=${gid},${CIFS_OWNER_ONLY},${CIFS_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
+  local q_line="//${SERVER}/${Q_SHARE_PATH}  ${mp}  cifs  credentials=${creds},iocharset=utf8,uid=${uid},gid=${gid},${CIFS_OWNER_ONLY},${CIFS_LIVENESS},${CIFS_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
+  local p_line="//${SERVER}/${P_SHARE_PATH}  ${p_mp}  cifs  credentials=${creds},iocharset=utf8,uid=${uid},gid=${gid},${CIFS_OWNER_ONLY},${CIFS_LIVENESS},${CIFS_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
 
   sed -i "\|[[:space:]]${mp}[[:space:]].*cifs|d" "$fstab" 2>/dev/null || true
   sed -i "\|[[:space:]]${p_mp}[[:space:]].*cifs|d" "$fstab" 2>/dev/null || true
@@ -639,7 +651,7 @@ cifs_setup_share() {
   mkdir -p "$mp"
   chown "$uid:$gid" "$mp"
   chmod 0700 "$mp"
-  local line="//${server}/${path}  ${mp}  cifs  credentials=${creds},uid=${uid},gid=${gid},${CIFS_OWNER_ONLY},${CIFS_MOUNT_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
+  local line="//${server}/${path}  ${mp}  cifs  credentials=${creds},uid=${uid},gid=${gid},${CIFS_OWNER_ONLY},${CIFS_LIVENESS},${CIFS_MOUNT_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
   sed -i "\|[[:space:]]${mp}[[:space:]].*cifs|d" "$fstab" 2>/dev/null || true
   printf '%s\n' "$line" >> "$fstab"
   if mount | grep -qE "[[:space:]]${mp}[[:space:]]"; then
