@@ -119,15 +119,21 @@ ask_yesno() {
     fi
 }
 
+# Bjælken lukkes over D-Bus. 26.04 har kun qdbus6, 24.04 har qdbus. Uden den
+# rigtige blev bjælken stående, også når arbejdet var færdigt, og det lignede
+# et program, der hang (HP ZBook, 14/12 2026).
+QDBUS="$(command -v qdbus6 || command -v qdbus || command -v qdbus-qt6 || echo qdbus)"
+
 show_progress() {
-    local title="$1" msg="$2" pid="$3"
+    local title="$1" msg="$2" pid="$3" rc=0
     if [[ "$DIALOG" == "kdialog" ]]; then
         local dbusref
         dbusref=$(kdialog --title "$title" --progressbar "$msg" 0)
-        qdbus $dbusref showCancelButton false 2>/dev/null || true
-        wait "$pid" 2>/dev/null
-        local rc=$?
-        qdbus $dbusref close 2>/dev/null || true
+        # shellcheck disable=SC2086 # dbusref er to ord: tjeneste og sti
+        "$QDBUS" $dbusref showCancelButton false 2>/dev/null || true
+        wait "$pid" 2>/dev/null || rc=$?
+        # shellcheck disable=SC2086
+        "$QDBUS" $dbusref close 2>/dev/null || true
         return $rc
     else
         (
@@ -137,8 +143,8 @@ show_progress() {
             done
         ) | zenity --progress --title="$title" --text="$msg" \
                    --pulsate --auto-close --no-cancel --width=400 2>/dev/null || true
-        wait "$pid" 2>/dev/null
-        return $?
+        wait "$pid" 2>/dev/null || rc=$?
+        return $rc
     fi
 }
 
@@ -611,23 +617,29 @@ QDRIVE_LOG=$(mktemp /tmp/dtu-qdrive-XXXXXX.log)
 QDRIVE_SCRIPT="${SCRIPTS_DIR}/qdrive.sh"
 
 if [[ -f "$QDRIVE_SCRIPT" ]]; then
+    # The log is opened here, by this user's shell, and root writes through the
+    # descriptor it inherits. Root must not open it by path: with
+    # fs.protected_regular=2 (Ubuntu's default) root may not open a file another
+    # user owns in /tmp, so the module never started (seen 14 Dec 2026).
+    # pkexec's own refusal ends up in the log too.
+    #
     # Piped to `bash -s` rather than written to a file in /tmp. A wrapper file
     # is owned by this (unprivileged) user but read by root only *after* the
     # PolicyKit prompt is answered, leaving a window in which another process
     # running as the same user could swap its contents and have its own code
     # run as root. It also keeps the domain password off the filesystem.
-    pkexec bash -s <<WRAPEOF &
+    pkexec bash -s <<WRAPEOF >"${QDRIVE_LOG}" 2>&1 &
 #!/usr/bin/env bash
 export HOME=/root
 export DTU_USERNAME=$(printf '%q' "$DTU_USERNAME")
 export DTU_PASSWORD=$(printf '%q' "$DTU_PASSWORD")
 export DTU_DEPARTMENT=$(printf '%q' "$DEPARTMENT")
-bash $(printf '%q' "$QDRIVE_SCRIPT") > $(printf '%q' "$QDRIVE_LOG") 2>&1
+bash $(printf '%q' "$QDRIVE_SCRIPT")
 WRAPEOF
     QDRIVE_PID=$!
     show_progress "${DEPT_LABEL}" "Setting up ${DRIVE_TEXT}..." "$QDRIVE_PID" || true
-    wait "$QDRIVE_PID" 2>/dev/null
-    QDRIVE_RC=$?
+    QDRIVE_RC=0
+    wait "$QDRIVE_PID" 2>/dev/null || QDRIVE_RC=$?
 
     if [[ $QDRIVE_RC -eq 0 ]]; then
         show_message "Network drives" "Your ${DRIVE_TEXT} are set up.
@@ -648,18 +660,18 @@ FOLLOWME_SCRIPT="${SCRIPTS_DIR}/followme.sh"
 
 if [[ -f "$FOLLOWME_SCRIPT" ]]; then
     # See the note on the Q-Drive block above: piped, not written to /tmp.
-    pkexec bash -s <<WRAPEOF &
+    pkexec bash -s <<WRAPEOF >"${FOLLOWME_LOG}" 2>&1 &
 #!/usr/bin/env bash
 export HOME=/root
 export DTU_USERNAME=$(printf '%q' "$DTU_USERNAME")
 export DTU_PASSWORD=$(printf '%q' "$DTU_PASSWORD")
 export DTU_DEPARTMENT=$(printf '%q' "$DEPARTMENT")
-bash $(printf '%q' "$FOLLOWME_SCRIPT") > $(printf '%q' "$FOLLOWME_LOG") 2>&1
+bash $(printf '%q' "$FOLLOWME_SCRIPT")
 WRAPEOF
     FOLLOWME_PID=$!
     show_progress "${DEPT_LABEL}" "Setting up FollowMe printers..." "$FOLLOWME_PID" || true
-    wait "$FOLLOWME_PID" 2>/dev/null
-    FOLLOWME_RC=$?
+    FOLLOWME_RC=0
+    wait "$FOLLOWME_PID" 2>/dev/null || FOLLOWME_RC=$?
 
     if [[ $FOLLOWME_RC -eq 0 ]]; then
         show_message "Printers" "The printers are configured.\n\n  • FollowMe-MFP-KM-PCL (A3/A4)\n  • FollowMe-Plot-HPZ9-PCL (poster)\n\nRelease the job with your card at the printer."
@@ -696,19 +708,19 @@ fi
 
 if [[ -z "$WIFI_SKIPPED" && -f "$WIFI_SCRIPT" ]]; then
     # See the note on the Q-Drive block above: piped, not written to /tmp.
-    pkexec bash -s <<WRAPEOF &
+    pkexec bash -s <<WRAPEOF >"${WIFI_LOG}" 2>&1 &
 #!/usr/bin/env bash
 export HOME=/root
 export DTU_USERNAME=$(printf '%q' "$DTU_USERNAME")
 export DTU_PASSWORD=$(printf '%q' "$DTU_PASSWORD")
 export DTU_WIFI_USER=$(printf '%q' "$LOGIN_USER")
 export DTU_DEPARTMENT=$(printf '%q' "$DEPARTMENT")
-bash $(printf '%q' "$WIFI_SCRIPT") > $(printf '%q' "$WIFI_LOG") 2>&1
+bash $(printf '%q' "$WIFI_SCRIPT")
 WRAPEOF
     WIFI_PID=$!
     show_progress "${DEPT_LABEL}" "Setting up DTUSecure Wi-Fi..." "$WIFI_PID" || true
-    wait "$WIFI_PID" 2>/dev/null
-    WIFI_RC=$?
+    WIFI_RC=0
+    wait "$WIFI_PID" 2>/dev/null || WIFI_RC=$?
 
     if [[ $WIFI_RC -eq 0 ]]; then
         show_message "DTUSecure Wi-Fi" "DTUSecure Wi-Fi is now set up with your own account, ${LOGIN_USER}.\n\nThe machine connects to DTUSecure automatically when you are in range and not on a cable. The account used when the machine was prepared has been removed from it."
