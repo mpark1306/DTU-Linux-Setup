@@ -67,6 +67,8 @@ class TestPrivilegedBlocks(unittest.TestCase):
             "set -euo pipefail", "DIALOG=kdialog", "DEPT_LABEL=Test",
             "DRIVE_TEXT=drevene", "DEPARTMENT=sustain", f"SCRIPTS_DIR={scripts}",
             "DTU_USERNAME=u DTU_PASSWORD=p LOGIN_USER=u", helpers,
+            # Blokkene køres her, som når trinnet mangler for brugeren.
+            "needs() { return 0; }",
             slice_(start, end), f'echo "LOG=${prefix}_LOG"', "echo blokken-faerdig",
         ])
         env = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(tmp)}

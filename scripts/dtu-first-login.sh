@@ -545,9 +545,76 @@ You will be asked again the next time you log in."
 if [[ "$DEPARTMENT" == "ait" ]]; then
   DEPT_LABEL="DTU AIT"
   DRIVE_TEXT="the O and M network drives"
+  # AIT printer gennem WebPrint, ikke FollowMe-køer (se followme.sh).
+  PRINT_TEXT="DTU WebPrint"
 else
   DEPT_LABEL="DTU Sustain"
   DRIVE_TEXT="the Q and P network drives"
+  PRINT_TEXT="the FollowMe printers"
+fi
+WIFI_TEXT="DTUSecure Wi-Fi (connects automatically)"
+
+# ── Hvad mangler for denne bruger ────────────────────────────────────────────
+#
+# Hvert trin spørges, om det allerede virker, i stedet for at én markør
+# afgør det hele. Lykkedes drevene fra programmet efter et mislykket første
+# login, kom velkomsten igen ved hvert login og ville sætte alt op forfra,
+# med nye prøvemonteringer mod drevene (HP ZBook, 14/12 2026).
+DTU_DRIVES_CONF="${DTU_DRIVES_CONF:-/etc/dtu-setup/drives.conf}"
+DTU_FSTAB="${DTU_FSTAB:-/etc/fstab}"
+
+# Drevene er sat op til netop denne bruger, og credentials-filen findes.
+drives_done() {
+    local owner creds
+    owner="$(sed -n 's/^USERNAME=//p' "$DTU_DRIVES_CONF" 2>/dev/null | head -1)"
+    [[ -n "$owner" && "${owner,,}" == "${USER,,}" ]] || return 1
+    creds="$(awk '$3=="cifs" { n=split($4, o, ","); for (i=1;i<=n;i++)
+               if (o[i] ~ /^credentials=/) { sub(/^credentials=/, "", o[i]); print o[i]; exit } }' \
+             "$DTU_FSTAB" 2>/dev/null)"
+    [[ -n "$creds" && -r "$creds" ]]
+}
+
+printers_done() {
+    if [[ "$DEPARTMENT" == "ait" ]]; then
+        [[ -f /usr/share/applications/dtu-webprint.desktop ]]
+    else
+        lpstat -e 2>/dev/null | grep -qx 'FollowMe-MFP-KM-PCL'
+    fi
+}
+
+# Ingen WiFi-enhed er ikke noget at sætte op. Ellers: en DTUSecure-profil i
+# brugerens eget navn. Identiteten er ikke hemmelig, så brugeren kan læse den.
+wifi_done() {
+    local uuid type ssid ident
+    nmcli -t -f DEVICE,TYPE device 2>/dev/null | grep -q ':wifi$' || return 0
+    while IFS=: read -r uuid type; do
+        [[ "$type" == 802-11-wireless ]] || continue
+        ssid="$(nmcli -g 802-11-wireless.ssid connection show uuid "$uuid" 2>/dev/null)"
+        ident="$(nmcli -g 802-1x.identity connection show uuid "$uuid" 2>/dev/null)"
+        if [[ "${ssid,,}" == dtusecure && "${ident%%@*}" == "${USER%%@*}" ]]; then
+            return 0
+        fi
+    done < <(nmcli -t -f UUID,TYPE connection show 2>/dev/null)
+    return 1
+}
+
+missing_steps() {
+    drives_done   || echo drives
+    printers_done || echo printers
+    wifi_done     || echo wifi
+    return 0
+}
+
+MISSING=" $(missing_steps | tr '\n' ' ')"
+needs() { [[ "$MISSING" == *" $1 "* ]]; }
+
+# Intet mangler: markér som færdig, uden velkomst og uden spørgsmål om
+# adgangskoden. Kun skiftet af den lokale administratorkode kan stå tilbage.
+if [[ -z "${MISSING// }" ]]; then
+    change_local_admin_password
+    mkdir -p "$(dirname "$MARKER")"
+    date '+%F %T' > "$MARKER"
+    exit 0
 fi
 
 # ── Er resten af opsætningen allerede kørt? ──────────────────────────────────
@@ -560,6 +627,11 @@ if [[ -f "$MARKER" ]]; then
     exit 0
 fi
 
+WELCOME_LIST=""
+if needs drives;   then WELCOME_LIST+="  • ${DRIVE_TEXT}"$'\n'; fi
+if needs printers; then WELCOME_LIST+="  • ${PRINT_TEXT}"$'\n'; fi
+if needs wifi;     then WELCOME_LIST+="  • ${WIFI_TEXT}"$'\n'; fi
+
 # ── Welcome dialog ───────────────────────────────────────────────────────────
 show_message "Welcome to ${DEPT_LABEL}" \
   "Welcome to your new DTU Linux workstation.
@@ -567,10 +639,7 @@ show_message "Welcome to ${DEPT_LABEL}" \
 To finish the setup we need your WIN domain credentials.
 
 This will set up:
-  • ${DRIVE_TEXT}
-  • FollowMe printers
-  • DTUSecure Wi-Fi (connects automatically)
-
+${WELCOME_LIST}
 Press OK to continue."
 
 # ── Keyboard layout, before anything is typed ────────────────────────────────
@@ -613,6 +682,8 @@ if [[ -z "$SCRIPTS_DIR" ]]; then
 fi
 
 # ── Run drive setup ──────────────────────────────────────────────────────────
+# Kun når det mangler for brugeren (se missing_steps).
+if needs drives; then
 QDRIVE_LOG=$(mktemp /tmp/dtu-qdrive-XXXXXX.log)
 QDRIVE_SCRIPT="${SCRIPTS_DIR}/qdrive.sh"
 
@@ -653,8 +724,11 @@ drive can be reached."
 else
     show_error "Error" "Drive script not found: $QDRIVE_SCRIPT"
 fi
+fi
 
 # ── Run FollowMe setup ───────────────────────────────────────────────────────
+# Kun når det mangler for brugeren (se missing_steps).
+if needs printers; then
 FOLLOWME_LOG=$(mktemp /tmp/dtu-followme-XXXXXX.log)
 FOLLOWME_SCRIPT="${SCRIPTS_DIR}/followme.sh"
 
@@ -681,8 +755,11 @@ WRAPEOF
 else
     show_error "Error" "FollowMe script not found: $FOLLOWME_SCRIPT"
 fi
+fi
 
 # ── Run WiFi setup ───────────────────────────────────────────────────────────
+# Kun når det mangler for brugeren (se missing_steps).
+if needs wifi; then
 WIFI_LOG=$(mktemp /tmp/dtu-wifi-XXXXXX.log)
 WIFI_SCRIPT="${SCRIPTS_DIR}/wifi.sh"
 
@@ -730,6 +807,7 @@ WRAPEOF
 elif [[ -z "$WIFI_SKIPPED" ]]; then
     echo "Wi-Fi script not found: $WIFI_SCRIPT, skipping." >&2
 fi
+fi
 
 # ── Skift koden på den lokale administratorkonto ─────────────────────────────
 #
@@ -739,12 +817,19 @@ fi
 change_local_admin_password
 
 # ── Mark as done ─────────────────────────────────────────────────────────────
-mkdir -p "$(dirname "$MARKER")"
-# Markøren skrives her og kun her — efter at alt ovenfor er gået igennem.
-# Er der afbrudt undervejs, findes den ikke, og dialogen kommer igen ved
-# næste login. Det er med vilje: en halv opsætning skal ikke se færdig ud.
-mkdir -p "$(dirname "$MARKER")"
-date '+%F %T' > "$MARKER"
+# Markøren skrives kun, når intet mangler. Fejlede et trin, prøves netop det
+# igen ved næste login, og de trin der lykkedes, røres ikke. Før blev den
+# skrevet til sidst uanset hvad, så et trin, der fejlede, kom aldrig igen.
+STILL_MISSING="$(missing_steps | tr '\n' ' ')"
+if [[ -z "${STILL_MISSING// }" ]]; then
+    mkdir -p "$(dirname "$MARKER")"
+    date '+%F %T' > "$MARKER"
+else
+    show_message "${DEPT_LABEL} – Not finished" "Part of the setup did not finish. It will be tried again the next time you log in.
+
+Contact IT support if this keeps happening."
+    exit 0
+fi
 
 show_message "${DEPT_LABEL} – Finished" \
     "The setup is complete.

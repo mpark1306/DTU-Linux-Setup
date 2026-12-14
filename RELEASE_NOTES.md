@@ -31,6 +31,12 @@
   modulet startede aldrig. Scriptet stoppede derefter uden at vise en
   fejlbesked. Og fremdriftsbjælken kunne ikke lukke sig selv, fordi `qdbus`
   hedder `qdbus6` på 26.04, så det lignede, at det hele hang.
+- **Velkomsten ved første login kom igen ved hvert login,** når et trin var
+  fejlet eller sat op på anden vis, og ville sætte det hele op forfra. Nu ser
+  den efter, hvad der allerede virker for brugeren (drev, printere, WiFi), og
+  nævner og kører kun det, der mangler. Mangler intet, kommer den ikke.
+  Teksten passer til profilen: AIT får "DTU WebPrint", ikke "FollowMe
+  printers", og en maskine uden WiFi bliver ikke tilbudt WiFi.
 - **"Run all admin modules" stoppede ved TPM2 Re-bind** på nye maskiner med
   "'clevis' is missing". Re-bind er kun til efter en firmware-opdatering og
   køres ikke længere i batchen. På en disk uden TPM-binding sagde modulet

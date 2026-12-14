@@ -387,14 +387,20 @@ class TestFirstLogin(unittest.TestCase):
         body = strip_comments(self.script)
         self.assertRegex(body, r'grep -q "\^\$\{USER\}:" /etc/passwd')
 
-    def test_the_marker_is_written_once_and_last(self):
+    def test_nothing_prompts_after_the_marker_is_written(self):
+        """The marker is written in two places now: when nothing is missing,
+        before any dialog, and when the steps have run. After either, the
+        script must end without asking for anything."""
         body = strip_comments(self.script)
-        writes = [m.start() for m in re.finditer(r'>\s*"\$MARKER"', body)]
-        self.assertEqual(len(writes), 1, "the marker is written more than once")
-        after = body[writes[0]:]
-        self.assertNotIn("get_text", after,
-                         "something still prompts after the marker is written")
-        self.assertNotIn("get_password", after)
+        writes = [m.end() for m in re.finditer(r'>\s*"\$MARKER"', body)]
+        self.assertGreaterEqual(len(writes), 1)
+        for pos in writes:
+            rest = body[pos:]
+            branch = rest[:rest.index("exit 0") if "exit 0" in rest else len(rest)]
+            with self.subTest(at=pos):
+                self.assertNotIn("get_text", branch)
+                self.assertNotIn("get_password", branch)
+                self.assertNotIn("show_progress", branch)
 
     def test_the_script_does_not_delete_a_system_file(self):
         """It used to rm its own autostart entry. A user cannot delete
@@ -1020,11 +1026,15 @@ echo "RC=$?"
 
     def test_the_step_runs_before_the_done_marker(self):
         """After the marker is written the dialog never returns, so a step
-        placed below it would never run."""
+        placed below it would never run. Checked for every place the marker
+        is written."""
         body = strip_comments(read(FIRST_LOGIN))
-        call = body.rindex("change_local_admin_password")
-        marker = body.index('> "$MARKER"')
-        self.assertLess(call, marker)
+        for m in re.finditer(r'>\s*"\$MARKER"', body):
+            before = body[:m.start()]
+            branch = before[before.rfind("exit 0"):]
+            with self.subTest(at=m.start()):
+                # Et kald på sin egen linje, ikke definitionen af funktionen.
+                self.assertRegex(branch, r"(?m)^\s*change_local_admin_password\s*$")
 
 
 class TestHelpersAreActuallyDefined(unittest.TestCase):
