@@ -62,6 +62,7 @@ SUMMARY="$OUT/opsummering.txt"
 mkdir -p "$FILES" || { echo "Kan ikke oprette $OUT" >&2; exit 1; }
 
 FINDINGS=()
+KRB_OK=()
 find_() { FINDINGS+=("$1"); }
 
 # Maskerer alt, der ligner en adgangskode eller et token.
@@ -243,7 +244,10 @@ for c in "${CREDS[@]}"; do
   cd_="$(sed -n 's/^\(domain\|workgroup\)=//p' "$c" | head -1 | tr -d '\r')"
   echo "username=${cu}  domain=${cd_}" >> "$REPORT"
   if grep -qE '^pass(word)?=.+' "$c"; then
-    echo "password: udfyldt" >> "$REPORT"
+    # Kun længden. Den kan holdes op mod den rigtige adgangskode uden at vise den.
+    plen="$(awk '/^pass(word)?=/{sub(/^[^=]*=/, ""); print length($0); exit}' "$c")"
+    echo "password: udfyldt, ${plen} tegn" >> "$REPORT"
+    CREDS_PW_LEN="$plen"
   else
     echo "password: TOM eller mangler" >> "$REPORT"
     find_ "Credentials-filen $c har ingen adgangskode."
@@ -378,24 +382,54 @@ for s in "${SERVERS[@]}"; do
   fi
 done
 
-# Kerberos: kan brugerens egen billet stadig bruges? Det sender ingen
-# adgangskode. "revoked" betyder spærret eller deaktiveret konto.
-if [[ -n "$DIAG_USER" ]]; then
-  uid="$(id -u "$DIAG_USER" 2>/dev/null)"
-  [[ -n "$uid" ]] && for ccf in /tmp/krb5cc_"${uid}"*; do
-    [[ -f "$ccf" ]] || continue
-    run "Kerberos-billet $ccf" sudo -u "$DIAG_USER" env KRB5CCNAME="FILE:$ccf" klist
+# Kerberos: brugerens egen billet fra login, uden adgangskode. En afvist
+# billet tæller ikke som et forkert login i AD, så det her kan køres, også når
+# kontoen er tæt på at blive spærret. Svaret skiller tre tilfælde ad:
+#   virker              adgang og konto er i orden: adgangskoden i filen er forkert
+#   revoked             kontoen er spærret eller deaktiveret
+#   access denied       kontoen er i orden, men har ikke adgang til mappen
+if [[ -n "$DIAG_USER" ]] && id "$DIAG_USER" >/dev/null 2>&1; then
+  uid="$(id -u "$DIAG_USER")"
+  CC=()
+  for ccf in /tmp/krb5cc_"${uid}"*; do
+    if [[ -f "$ccf" ]]; then CC=(env KRB5CCNAME="FILE:$ccf"); break; fi
+  done
+  # Uden en fil bruges standardstedet, fx SSSD's KCM.
+  asuser() { timeout 25 sudo -u "$DIAG_USER" "${CC[@]}" "$@" 2>&1; }
+  run "Kerberos-billet" sudo -u "$DIAG_USER" "${CC[@]}" klist
+  if ! sudo -u "$DIAG_USER" "${CC[@]}" klist -s 2>/dev/null; then
+    find_ "${DIAG_USER} har ingen gyldig Kerberos-billet. Log ud og ind som ${DIAG_USER}, og kør scriptet igen fra den session, så kan kontoen testes uden adgangskode."
+  else
     for s in "${SERVERS[@]}"; do
       fq="$s"; [[ "$s" == *.* ]] || fq="${s}.${REALM_DOMAIN}"
-      out="$(timeout 15 sudo -u "$DIAG_USER" env KRB5CCNAME="FILE:$ccf" kvno "cifs/${fq}@${REALM_UC}" 2>&1)"
+      out="$(asuser kvno "cifs/${fq}@${REALM_UC}")"
       printf '\n── kvno cifs/%s\n%s\n' "$fq" "$out" >> "$REPORT"
       if [[ "$out" == *"revoked"* ]]; then
         find_ "Kerberos svarer 'credentials have been revoked' for ${DIAG_USER}: kontoen er spærret eller deaktiveret i AD."
-        break 2
+        KRB_REVOKED=1
+        break
       fi
     done
-    break
-  done
+    # Hver CIFS-linje i fstab, listet med billetten i stedet for filen.
+    if [[ -z "${KRB_REVOKED:-}" ]] && command -v smbclient >/dev/null 2>&1; then
+      for i in "${!SRCS[@]}"; do
+        src="${SRCS[$i]#//}"; host="${src%%/*}"; rest="${src#*/}"
+        share="${rest%%/*}"; sub=""; [[ "$rest" == */* ]] && sub="${rest#*/}"
+        out="$(asuser smbclient "//${host}/${share}" --use-kerberos=required -c "ls \"${sub:+${sub}/}*\"" | tail -8)"
+        printf '\n── %s med Kerberos-billet (smbclient)\n%s\n' "${MPS[$i]}" "$out" >> "$REPORT"
+        case "$out" in
+          *NT_STATUS_ACCESS_DENIED*) find_ "${MPS[$i]}: kontoen er i orden, men har ikke adgang til //${host}/${rest}." ;;
+          *NT_STATUS_BAD_NETWORK_NAME*|*NT_STATUS_OBJECT_PATH_NOT_FOUND*|*NT_STATUS_OBJECT_NAME_NOT_FOUND*)
+            find_ "${MPS[$i]}: //${host}/${rest} findes ikke på serveren." ;;
+          *NT_STATUS_*|*failed*|*rror*) find_ "${MPS[$i]}: Kerberos-testen fejlede: $(printf '%s' "$out" | grep -m1 -oE 'NT_STATUS_[A-Z_]+|[^ ]*failed[^.]*')" ;;
+          *) KRB_OK+=("${MPS[$i]}") ;;
+        esac
+      done
+      if [[ ${#KRB_OK[@]} -gt 0 ]]; then
+        find_ "Med Kerberos-billetten virker ${KRB_OK[*]}: konto og adgang er i orden. Afviser drevet alligevel login, er adgangskoden i credentials-filen forkert${CREDS_PW_LEN:+ (den har ${CREDS_PW_LEN} tegn)}. Kør Network Drives igen, og skriv adgangskoden omhyggeligt."
+      fi
+    fi
+  fi
 fi
 
 sec "10. Kernens CIFS-log og drev-logs"
@@ -438,13 +472,18 @@ fi
 # ── Kernens fejlkoder oversat ───────────────────────────────────────────────
 KLOG="$FILES/kerne-cifs-denne-opstart.txt"
 hint() { if grep -qiE "$1" "$KLOG" 2>/dev/null; then find_ "Kerneloggen: $2"; fi; return 0; }
-hint 'STATUS_LOGON_FAILURE|SessSetup = -13|Logon failure' "login afvist (forkert brugernavn eller adgangskode i credentials-filen, eller spærret konto)."
+NFAIL="$(grep -ciE 'STATUS_LOGON_FAILURE' "$KLOG" 2>/dev/null)"
+if [[ "${NFAIL:-0}" -gt 0 ]]; then
+  find_ "Kerneloggen: ${NFAIL} afviste logins siden opstart (forkert brugernavn eller adgangskode i credentials-filen, eller spærret konto). Hvert er et forkert forsøg i AD: prøv ikke at åbne drevene igen, før årsagen er fundet."
+fi
 hint 'STATUS_ACCOUNT_LOCKED_OUT' "AD-kontoen er spærret."
 hint 'STATUS_PASSWORD_EXPIRED|STATUS_PASSWORD_MUST_CHANGE' "adgangskoden er udløbet eller skal skiftes."
 hint 'STATUS_ACCOUNT_DISABLED' "AD-kontoen er deaktiveret."
 hint 'STATUS_BAD_NETWORK_NAME|tree connect.*-2([^0-9]|$)|return code = -2([^0-9]|$)' "sharen eller stien findes ikke på serveren (forkert share-navn, eller forkert UsersN-mappe til M-drevet)."
-hint 'STATUS_ACCESS_DENIED|TCon.*-13|return code = -13' "adgang nægtet til sharen (rettigheder, eller en DFS-sti monteret med nodfs)."
-hint 'DFS|referral|-EREMOTE|return code = -66' "DFS-henvisning fejler: stien er et DFS-link, som klienten ikke kan følge."
+# Ikke "return code = -13" alene: det står også efter et afvist login.
+hint 'STATUS_ACCESS_DENIED|TCon.*-13' "adgang nægtet til sharen (rettigheder, eller en DFS-sti monteret med nodfs)."
+# Ikke "DFS" alene: servernavne som ait-pdfs indeholder det.
+hint 'DFS referral|get_dfs_referral|-EREMOTE|return code = -66' "DFS-henvisning fejler: stien er et DFS-link, som klienten ikke kan følge."
 hint 'return code = -112|Host is down' "serveren svarer ikke (host down)."
 hint 'return code = -113|No route to host' "ingen rute til serveren fra det nuværende net."
 hint 'return code = -110|timed out' "timeout mod serveren."
