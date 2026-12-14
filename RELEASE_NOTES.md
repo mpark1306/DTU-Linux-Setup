@@ -75,6 +75,24 @@ fejl i Kubuntus installer, og installationstjekket genkender den.
   hurtigere tilbage. Maskiner, der allerede er sat op, får indstillingen,
   når Network Drives eller `deploy-drives-autoswitch.sh` køres igen.
 
+- **AIT's M-drev blev ikke fundet, og der var intet O-drev.** Vi ledte i
+  `Users$/Users0..9` med DFS slået fra. M-drevet ligger på DFS-roden under
+  `users/<bruger>` eller `users/users1..15/<bruger>` og `users/users0/<bruger>`,
+  og DFS-roden skal have lov at sende videre til den server, mappen ligger på.
+  Sådan monteres M-drevet nu, i den rækkefølge AIT-supporten selv leder.
+  O-drevet er `Department/<institut>[/<mappe>]`. Instituttet kan ikke stå i
+  profilen, fordi én supporter dækker flere, så Network Drives og første login
+  spørger om det, med sidste valg som forslag. Tomt svar betyder intet
+  O-drev. Et institut, der ikke kan åbnes, kommer ikke i fstab.
+- **En forkert adgangskode gav op til 10 afviste logins** under søgningen
+  efter M-drevet (HP ZBook, 14/12). Søgningen stopper nu ved det første, både
+  for AIT og Sustain, så kontoen ikke bliver spærret.
+
+  **For support:** AIT-profilen behøver ingen ændring. `SITE_AIT_MDRIVE_SHARE`
+  (standard `users`) og `SITE_AIT_O_BASE` (standard `Department`) kan sættes,
+  hvis AIT flytter mapperne. Kør Network Drives igen på AIT-maskiner, der
+  allerede er sat op.
+
 ### Sikkerhed
 
 - **Domænebrugere kunne installere enhver lokal pakkefil uden adgangskode,**

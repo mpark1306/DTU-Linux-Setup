@@ -25,9 +25,13 @@ PASSWORD="$DTU_PASSWORD"
 DEPARTMENT="${DTU_DEPARTMENT:-sustain}"
 
 # ─────────────────────────────────────────────────────────────────────────────
-# AIT profile: O-Drive (shared dept) + M-Drive (personal, Users0-9 lookup)
-# Mirrors the proven mount-mdrive-kubuntu.sh logic (test-mount discovery,
-# vers=3.0/ntlmssp/nodfs options, systemd automount with nofail).
+# AIT profile: M-Drive (personal) + O-Drive (institute, chosen by the user)
+# Begge ligger på DFS-roden og monteres med DFS slået til (CIFS_DFS_OPTS):
+#   M: users/<bruger>, users/users1..15/<bruger>, users/users0/<bruger>
+#   O: Department/<institut>[/<mappe>]
+# Sådan som AIT-supporten fandt dem på en test-PC (december 2026). O-drevet
+# kan vi ikke gætte, fordi én supporter dækker flere institutter, så brugeren
+# skriver det selv (DTU_AIT_O_PATH).
 # ─────────────────────────────────────────────────────────────────────────────
 if [[ "$DEPARTMENT" == "ait" ]]; then
   banner "O-Drive & M-Drive – AIT CIFS mount"
@@ -35,9 +39,12 @@ if [[ "$DEPARTMENT" == "ait" ]]; then
   DOMAIN="WIN"
   # AIT's personal M-Drive and shared O-Drive both live on the central
   # personal-home server (SITE_MDRIVE_SERVER, e.g. the Qumulo backend).
-  SERVER="${SITE_MDRIVE_SERVER:-$SITE_FILE_SERVER}"
-  USERS_BASE="${SITE_MDRIVE_BASE:-Users\$}"   # personal home top share (literal $)
-  O_SHARE="${SITE_AIT_O_SHARE:-}"             # fixed shared dept share, e.g. 2adm$/AIT
+  SERVER="$(cifs_fqdn "${SITE_MDRIVE_SERVER:-$SITE_FILE_SERVER}")"
+  USERS_BASE="${SITE_AIT_MDRIVE_SHARE:-users}"
+  # O-drevet: brugerens svar vinder, også et tomt (= intet O-drev). Uden svar,
+  # fx når hook'en eller en reparation kører scriptet igen, bruges det der
+  # blev valgt sidst, og ellers profilens faste share.
+  O_SHARE="$(ait_pick_o_share)"
   M_MOUNTPOINT="/mnt/Mdrev"
   O_MOUNTPOINT="/mnt/Odrev"
   FSTAB_FILE="/etc/fstab"
@@ -79,30 +86,44 @@ EOF
   # One fstab backup up front (both shares edited below)
   [[ -f "$FSTAB_FILE" ]] && cp -a "$FSTAB_FILE" "${FSTAB_FILE}.dtu.bak.$(date +%s)"
 
-  echo "[3/7] Scanning ${USERS_BASE} for your personal M-Drive folder (test-mount)..."
-  M_CACHE="${HOME_DIR}/.config/dtu-setup/ait-mdrive-subdir"
-  if ! M_SUBDIR="$(cifs_find_mdrive_subdir "$SERVER" "$USERS_BASE" "$USERNAME" "$CREDS_FILE" "$UID_NUM" "$GID_NUM" "$M_CACHE")"; then
-    fail "Could not test-mount '${USERNAME}' under ${USERS_BASE}/Users0-9 on //${SERVER}. Wrong password, or folder outside Users0-9."
+  echo "[3/7] Looking for your personal M-Drive folder under //${SERVER}/${USERS_BASE} (test-mount)..."
+  M_CACHE="${HOME_DIR}/.config/dtu-setup/ait-mdrive-path"
+  M_RC=0
+  M_SHARE="$(cifs_find_mdrive_path "$SERVER" "$USERS_BASE" "$USERNAME" "$CREDS_FILE" "$UID_NUM" "$GID_NUM" "$M_CACHE")" || M_RC=$?
+  if [[ $M_RC -eq 2 ]]; then
+    # Stop efter første afvisning: hvert forsøg mere er endnu et forkert
+    # login i AD, og nok af dem låser kontoen.
+    fail "The server refused the login for '${USERNAME}'. Check the password and try again (stopped after one attempt so the account is not locked)."
+    exit 1
+  elif [[ $M_RC -ne 0 ]]; then
+    fail "Could not find '${USERNAME}' under ${USERS_BASE}, ${USERS_BASE}/users1-15 or ${USERS_BASE}/users0 on //${SERVER}."
     exit 1
   fi
-  M_SHARE="${USERS_BASE}/${M_SUBDIR}/${USERNAME}"
   ok "M-Drive personal folder: ${M_SHARE}"
 
   echo "[4/7] Writing M-Drive fstab entry..."
-  cifs_setup_share "$SERVER" "$M_SHARE" "$M_MOUNTPOINT" "$CREDS_FILE" "$UID_NUM" "$GID_NUM"
+  cifs_setup_share "$SERVER" "$M_SHARE" "$M_MOUNTPOINT" "$CREDS_FILE" "$UID_NUM" "$GID_NUM" "$CIFS_DFS_OPTS"
   ok "M-Drive → ${M_MOUNTPOINT}"
 
-  echo "[5/7] Verifying + writing O-Drive fstab entry (fixed share, no scan)..."
+  echo "[5/7] Verifying + writing O-Drive fstab entry..."
   if [[ -n "$O_SHARE" ]]; then
-    if cifs_test_mount "$SERVER" "$O_SHARE" "$CREDS_FILE" "$UID_NUM" "$GID_NUM"; then
+    # Et forkert institut skal ikke ende i fstab: så ville /mnt/Odrev være en
+    # mappe, der aldrig monteres, og hvert klik på den ville vente på timeout.
+    if cifs_test_mount "$SERVER" "$O_SHARE" "$CREDS_FILE" "$UID_NUM" "$GID_NUM" "$CIFS_DFS_OPTS"; then
       ok "O-Drive reachable: ${O_SHARE}"
+      cifs_setup_share "$SERVER" "$O_SHARE" "$O_MOUNTPOINT" "$CREDS_FILE" "$UID_NUM" "$GID_NUM" "$CIFS_DFS_OPTS"
+      ok "O-Drive → ${O_MOUNTPOINT}"
     else
-      warn "O-Drive test-mount failed (permissions? not an AIT member?). Adding anyway — nofail means it just won't mount until access is granted."
+      warn "Could not open //${SERVER}/${O_SHARE} (wrong institute name, or no access). The O-Drive is not set up."
+      O_SHARE=""
     fi
-    cifs_setup_share "$SERVER" "$O_SHARE" "$O_MOUNTPOINT" "$CREDS_FILE" "$UID_NUM" "$GID_NUM"
-    ok "O-Drive → ${O_MOUNTPOINT}"
   else
-    warn "SITE_AIT_O_SHARE is empty — skipping O-Drive mount."
+    echo "    No institute folder chosen, so no O-Drive."
+  fi
+  if [[ -z "$O_SHARE" ]] && grep -qE "[[:space:]]${O_MOUNTPOINT}[[:space:]]+cifs" "$FSTAB_FILE" 2>/dev/null; then
+    cifs_stop_automount "$O_MOUNTPOINT"
+    sed -i "\|[[:space:]]${O_MOUNTPOINT}[[:space:]].*cifs|d" "$FSTAB_FILE"
+    warn "Removed the previous O-Drive entry."
   fi
 
   echo "[6/7] Reloading systemd and starting automount units..."
@@ -130,7 +151,10 @@ EOF
     echo "REMOTE_BASE=${M_MOUNTPOINT}"
     # if, ikke [[ ]] && echo: en falsk &&-liste som sidste sætning i gruppen
     # ville give exit 1 og tage scriptet ned på set -e når O-drevet er fravalgt.
-    if [[ -n "$O_SHARE" ]]; then echo "O_MOUNT_POINT=${O_MOUNTPOINT}"; fi
+    if [[ -n "$O_SHARE" ]]; then
+      echo "O_MOUNT_POINT=${O_MOUNTPOINT}"
+      echo "O_SHARE=${O_SHARE}"
+    fi
   } > "${DTU_SETUP_DIR}/drives.conf"
   chmod 644 "${DTU_SETUP_DIR}/drives.conf"
 
@@ -144,7 +168,7 @@ EOF
 
   ok "AIT O-Drive & M-Drive configured."
   echo "    M-Drive: //${SERVER}/${M_SHARE} → ${M_MOUNTPOINT}"
-  [[ -n "$O_SHARE" ]] && echo "    O-Drive: //${SERVER}/${O_SHARE} → ${O_MOUNTPOINT}"
+  if [[ -n "$O_SHARE" ]]; then echo "    O-Drive: //${SERVER}/${O_SHARE} → ${O_MOUNTPOINT}"; fi
   echo "    Local home folders (Desktop, Documents etc.) are NOT symlinked."
   echo "    sync-homedir.sh syncs them to M-Drive when the drive is reachable."
 
@@ -269,7 +293,9 @@ M_SUBDIR=""
 
 echo "[5b/8] Scanning ${M_USERS_BASE} for M-Drive on //${M_SERVER} (test-mount)..."
 M_CACHE="${HOME_DIR}/.config/dtu-setup/sustain-mdrive-subdir"
-if M_SUBDIR="$(cifs_find_mdrive_subdir "$M_SERVER" "$M_USERS_BASE" "$USERNAME" "$CREDS_FILE" "$UID_NUM" "$GID_NUM" "$M_CACHE")"; then
+M_RC=0
+M_SUBDIR="$(cifs_find_mdrive_subdir "$M_SERVER" "$M_USERS_BASE" "$USERNAME" "$CREDS_FILE" "$UID_NUM" "$GID_NUM" "$M_CACHE")" || M_RC=$?
+if [[ $M_RC -eq 0 ]]; then
   M_SHARE_PATH="${M_USERS_BASE}/${M_SUBDIR}/${USERNAME}"
   ok "M-Drive personal folder: ${M_SHARE_PATH}"
   echo "[5c/8] Writing M-Drive fstab entry..."
@@ -277,7 +303,11 @@ if M_SUBDIR="$(cifs_find_mdrive_subdir "$M_SERVER" "$M_USERS_BASE" "$USERNAME" "
   ok "M-Drive → ${M_MOUNTPOINT}"
 else
   M_SUBDIR=""
-  warn "Could not test-mount M-Drive for '$USERNAME' under ${M_USERS_BASE}/Users0-9 on //${M_SERVER}. Skipping M-Drive."
+  if [[ $M_RC -eq 2 ]]; then
+    warn "//${M_SERVER} refused the login for '$USERNAME'. Stopped after one attempt so the account is not locked. Skipping M-Drive."
+  else
+    warn "Could not test-mount M-Drive for '$USERNAME' under ${M_USERS_BASE}/Users0-9 on //${M_SERVER}. Skipping M-Drive."
+  fi
 fi
 
 echo "[6/8] Reloading systemd and starting automount units..."

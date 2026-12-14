@@ -482,7 +482,7 @@ hint 'STATUS_ACCOUNT_DISABLED' "AD-kontoen er deaktiveret."
 hint 'STATUS_BAD_NETWORK_NAME|tree connect.*-2([^0-9]|$)|return code = -2([^0-9]|$)' "sharen eller stien findes ikke på serveren (forkert share-navn, eller forkert UsersN-mappe til M-drevet)."
 # Ikke "return code = -13" alene: det står også efter et afvist login.
 hint 'STATUS_ACCESS_DENIED|TCon.*-13' "adgang nægtet til sharen (rettigheder, eller en DFS-sti monteret med nodfs)."
-# Ikke "DFS" alene: servernavne som ait-pdfs indeholder det.
+# Ikke "DFS" alene: et servernavn kan indeholde det.
 hint 'DFS referral|get_dfs_referral|-EREMOTE|return code = -66' "DFS-henvisning fejler: stien er et DFS-link, som klienten ikke kan følge."
 hint 'return code = -112|Host is down' "serveren svarer ikke (host down)."
 hint 'return code = -113|No route to host' "ingen rute til serveren fra det nuværende net."

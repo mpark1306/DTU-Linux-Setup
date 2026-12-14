@@ -664,6 +664,27 @@ fi
 
 export DTU_USERNAME DTU_PASSWORD
 
+# ── AIT: hvilket institut skal O-drevet åbne? ────────────────────────────────
+# O-drevet ligger under Department/<institut>[/<mappe>], og én supporter
+# dækker flere institutter, så det kan ikke stå i profilen. Forslaget er det,
+# der blev valgt sidst. Annullér betyder "ikke noget svar": så bruger qdrive.sh
+# sidste valg eller profilen. Et tomt svar betyder intet O-drev.
+O_PATH_EXPORT=""
+# ait_o_question: skriver export-linjen til qdrive-wrapperen, eller intet.
+ait_o_question() {
+    local last answer
+    last="$(sed -n 's|^O_SHARE=Department/||p' "$DTU_DRIVES_CONF" 2>/dev/null | tail -n1)"
+    answer="$(get_text "${DEPT_LABEL} – O-Drive" \
+        "Which institute folder should the O-Drive open?
+
+Type the folder under Department, for example ADM or ADM/IT.
+Leave it empty if you do not want an O-Drive." "$last")" || return 0
+    printf 'export DTU_AIT_O_PATH=%q\n' "$answer"
+}
+if [[ "$DEPARTMENT" == "ait" ]] && needs drives; then
+    O_PATH_EXPORT="$(ait_o_question)"
+fi
+
 # ── Find scripts directory ───────────────────────────────────────────────────
 SCRIPTS_DIR=""
 for candidate in \
@@ -705,6 +726,7 @@ export HOME=/root
 export DTU_USERNAME=$(printf '%q' "$DTU_USERNAME")
 export DTU_PASSWORD=$(printf '%q' "$DTU_PASSWORD")
 export DTU_DEPARTMENT=$(printf '%q' "$DEPARTMENT")
+${O_PATH_EXPORT:-}
 bash $(printf '%q' "$QDRIVE_SCRIPT")
 WRAPEOF
     QDRIVE_PID=$!

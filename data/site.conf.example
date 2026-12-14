@@ -63,8 +63,14 @@ SITE_SUSTAIN_Q_SHARE_QUMULO="<qumulo-q-share>"
 SITE_MDRIVE_SERVER="<qumulo-server>"             # host serving personal homes
 SITE_MDRIVE_BASE="Users$"                        # top share holding Users0..9
 
-# AIT share defaults (override per department in /etc/dtu-setup/drives.conf)
-SITE_AIT_O_SHARE="2adm$/AIT"                     # fixed shared dept O-Drive
+# AIT: M- og O-drevet ligger på DFS-roden (SITE_MDRIVE_SERVER, eller
+# SITE_FILE_SERVER) og monteres med DFS slået til.
+#   M: <share>/<bruger>, <share>/users1..15/<bruger>, <share>/users0/<bruger>
+#   O: <base>/<institut>[/<mappe>], som brugeren selv skriver ved opsætningen
+#SITE_AIT_MDRIVE_SHARE="users"
+#SITE_AIT_O_BASE="Department"
+# Fast O-share, der kun bruges, hvis brugeren ikke er blevet spurgt.
+SITE_AIT_O_SHARE="2adm$/AIT"
 
 # ─── Printing ────────────────────────────────────────────────────────────────
 # Sustains FollowMe-server. Både A3/A4-køen og plakatplotteren ligger her.

@@ -39,6 +39,9 @@ APPROVED_VALUES=(
   "Users" 'Users$'
   "Qdrev/SUS" "Qdrev/SUS/Personal"
   '2adm$/AIT'
+  # AIT's mappenavne på DFS-roden (M: users/<bruger>, O: Department/<institut>).
+  # Almindelige ord, der ikke siger noget om hvor serveren står.
+  "users" "Department"
   # SSSD-nøgleord, ikke DTU-infrastruktur. SITE_AD_ACCESS_PROVIDER tager en af
   # SSSD's egne access_provider-værdier; de står i sssd.conf(5) og siger intet
   # om hvordan DTU er sat op.

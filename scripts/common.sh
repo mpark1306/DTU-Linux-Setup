@@ -149,6 +149,11 @@ load_site_conf() {
   : "${SITE_FILE_SERVER_QUMULO:=}"
   : "${SITE_MDRIVE_SERVER:=${SITE_FILE_SERVER}}"
   : "${SITE_AIT_O_SHARE:=}"
+  # AIT's M- og O-drev ligger på DFS-roden: users/<bruger> eller
+  # users/usersN/<bruger>, og Department/<institut>[/<mappe>]. Det er ikke
+  # samme opbygning som Sustains Users$/UsersN, derfor egne variabler.
+  : "${SITE_AIT_MDRIVE_SHARE:=users}"
+  : "${SITE_AIT_O_BASE:=Department}"
   : "${SITE_PRINT_SERVER:=}"
   : "${SITE_DEFENDER_ONBOARDING_URL:=}"
   # Checksum af onboarding-scriptet. Tom = scriptet koeres ukontrolleret, og
@@ -189,7 +194,7 @@ load_site_conf() {
   export SITE_FILE_SERVER SITE_FILE_SERVER_QUMULO SITE_USERS_BASE
   export SITE_SUSTAIN_Q_SHARE SITE_SUSTAIN_P_SUBPATH SITE_AIT_O_SHARE
   export SITE_SUSTAIN_Q_SHARE_QUMULO SITE_SUSTAIN_P_SUBPATH_QUMULO
-  export SITE_MDRIVE_SERVER SITE_MDRIVE_BASE
+  export SITE_MDRIVE_SERVER SITE_MDRIVE_BASE SITE_AIT_MDRIVE_SHARE SITE_AIT_O_BASE
   export SITE_PRINT_SERVER SITE_WEBPRINT_URL
   export SITE_WIFI_SSID SITE_WIFI_IDENTITY_SUFFIX SITE_WIFI_DOMAIN_SUFFIX_MATCH
   export SITE_DEFENDER_ONBOARDING_URL SITE_DEFENDER_ONBOARDING_SHA256
@@ -349,6 +354,11 @@ in_chroot() {
 #   • vers=3.0/ntlmssp/nodfs options that avoid the kernel DFS-referral bug
 #   • systemd automount with nofail + idle-timeout so boot never hangs
 CIFS_MOUNT_OPTS="vers=3.0,sec=ntlmssp,nosharesock,nodfs,iocharset=utf8,serverino"
+# Til AIT's M- og O-drev. De ligger på en DFS-rod, og DFS-roden sender videre
+# til den server, mappen faktisk ligger på. nodfs forbyder netop det, og så
+# findes mappen ikke. Det var derfor vores søgning aldrig fandt M-drevet, mens
+# AIT-supportens script med DFS slået til gjorde (test-PC, december 2026).
+CIFS_DFS_OPTS="vers=3.1.1,sec=ntlmssp,nosharesock,iocharset=utf8,serverino"
 # mount-timeout er det der afgør hvor længe skrivebordet står stille når
 # serveren ikke kan nås. En automount afbryder ENHVER adgang til stien —
 # Dolphins Places-panel, df, tab-completion, en shell hvis cwd ligger under
@@ -418,21 +428,60 @@ cifs_creds_drop_legacy() {
   rm -f "$legacy" && warn "Removed legacy credentials file ${legacy}"
 }
 
-# cifs_test_mount SERVER SHARE_PATH CREDS_FILE UID GID
+# cifs_test_mount SERVER SHARE_PATH CREDS_FILE UID GID [MOUNT_OPTS]
 # Attempts a short-lived CIFS mount to verify a share path is reachable.
-# Returns 0 if it mounts (and cleanly unmounts), 1 otherwise.
+# Returns 0 if it mounts (and cleanly unmounts), 2 if the server refused the
+# login (mount error 13), 1 for anything else (typically: no such folder).
+#
+# 2 skal skelnes fra 1: hvert forsøg med en forkert adgangskode er et afvist
+# login i AD, og en søgning gennem 17 mapper kan låse kontoen. Kalderne
+# stopper derfor ved det første 2.
 cifs_test_mount() {
-  local server="$1" path="$2" creds="$3" uid="$4" gid="$5"
-  local tmp; tmp="$(mktemp -d /tmp/dtu-probe.XXXXXX)"
-  if mount -t cifs "//${server}/${path}" "$tmp" \
-       -o "credentials=${creds},uid=${uid},gid=${gid},${CIFS_MOUNT_OPTS}" \
-       >/dev/null 2>&1; then
+  local server="$1" path="$2" creds="$3" uid="$4" gid="$5" opts="${6:-$CIFS_MOUNT_OPTS}"
+  local tmp err
+  tmp="$(mktemp -d /tmp/dtu-probe.XXXXXX)"
+  if err="$(mount -t cifs "//${server}/${path}" "$tmp" \
+       -o "credentials=${creds},uid=${uid},gid=${gid},${opts}" 2>&1 >/dev/null)"; then
     umount "$tmp" 2>/dev/null || umount -l "$tmp" 2>/dev/null || true
     rmdir "$tmp" 2>/dev/null || true
     return 0
   fi
   rmdir "$tmp" 2>/dev/null || true
+  [[ "$err" == *"error(13)"* ]] && return 2
   return 1
+}
+
+# cifs_fqdn HOST
+# Et kort servernavn (fx fileserver) får domænet på. DFS-henvisninger og
+# Kerberos regner med det fulde navn.
+cifs_fqdn() {
+  local host="$1"
+  if [[ "$host" == *.* ]]; then
+    printf '%s\n' "$host"
+  else
+    printf '%s.%s\n' "$host" "${SITE_AD_REALM:-win.dtu.dk}"
+  fi
+}
+
+# ait_o_share ANSWER
+# Brugerens svar på "hvilket institut?" som sti på DFS-roden, fx "ADM/IT"
+# -> "Department/ADM/IT". Skråstreger og mellemrum i enderne fjernes, og \
+# fra Windows-vaner bliver til /. Tomt svar, eller et forsøg på at gå ud af
+# Department, giver intet og 1: så sættes O-drevet ikke op.
+ait_o_share() {
+  local a="$1" part out=""
+  a="${a//\\//}"
+  a="$(printf '%s' "$a" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  local IFS=/
+  for part in $a; do
+    part="$(printf '%s' "$part" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+    [[ -z "$part" ]] && continue
+    [[ "$part" == "." || "$part" == ".." ]] && return 1
+    [[ "$part" =~ [[:cntrl:],] ]] && return 1
+    out="${out:+${out}/}${part}"
+  done
+  [[ -n "$out" ]] || return 1
+  printf '%s/%s\n' "${SITE_AIT_O_BASE:-Department}" "$out"
 }
 
 # cifs_host_up HOST [PORT] [TIMEOUT_SEC]
@@ -639,19 +688,46 @@ sustain_write_fstab() {
   done
 }
 
-# cifs_setup_share SERVER SHARE_PATH MOUNTPOINT CREDS_FILE UID GID
+# ait_pick_o_share
+# Hvilken O-sti AIT-grenen skal sætte op. Brugerens svar (DTU_AIT_O_PATH)
+# vinder, også et tomt, som betyder intet O-drev. Uden svar, fx når scriptet
+# køres igen af en reparation, bruges det der blev valgt sidst (O_SHARE i
+# drives.conf), og ellers profilens faste SITE_AIT_O_SHARE. Et svar, der ikke
+# kan bruges, giver en advarsel på stderr og intet O-drev.
+ait_pick_o_share() {
+  local share
+  if [[ -n "${DTU_AIT_O_PATH+x}" ]]; then
+    [[ -n "$DTU_AIT_O_PATH" ]] || return 0
+    if share="$(ait_o_share "$DTU_AIT_O_PATH")"; then
+      printf '%s\n' "$share"
+    else
+      warn "'${DTU_AIT_O_PATH}' is not a usable institute folder. Skipping the O-Drive." >&2
+    fi
+    return 0
+  fi
+  if [[ -f "$DTU_DRIVES_CONF" ]] && grep -q '^O_SHARE=' "$DTU_DRIVES_CONF"; then
+    grep '^O_SHARE=' "$DTU_DRIVES_CONF" | tail -n1 | cut -d= -f2-
+    return 0
+  fi
+  [[ -z "${SITE_AIT_O_SHARE:-}" ]] || printf '%s\n' "$SITE_AIT_O_SHARE"
+  return 0
+}
+
+# cifs_setup_share SERVER SHARE_PATH MOUNTPOINT CREDS_FILE UID GID [MOUNT_OPTS]
 # Creates the mountpoint and writes/refreshes a single /etc/fstab line using
 # the shared CIFS + systemd automount options. Any prior line for the same
 # mountpoint is removed first, and the share is unmounted for a clean state.
+# Mellemrum i stien skrives som \040, ellers deler fstab linjen der.
 cifs_setup_share() {
-  local server="$1" path="$2" mp="$3" creds="$4" uid="$5" gid="$6"
+  local server="$1" path="$2" mp="$3" creds="$4" uid="$5" gid="$6" opts="${7:-$CIFS_MOUNT_OPTS}"
+  path="${path// /\\040}"
   local fstab="/etc/fstab"
   # Samme grund som i sustain_write_fstab: ingen armet automount under mkdir.
   cifs_stop_automount "$mp"
   mkdir -p "$mp"
   chown "$uid:$gid" "$mp"
   chmod 0700 "$mp"
-  local line="//${server}/${path}  ${mp}  cifs  credentials=${creds},uid=${uid},gid=${gid},${CIFS_OWNER_ONLY},${CIFS_LIVENESS},${CIFS_MOUNT_OPTS},${CIFS_SYSTEMD_OPTS}  0  0"
+  local line="//${server}/${path}  ${mp}  cifs  credentials=${creds},uid=${uid},gid=${gid},${CIFS_OWNER_ONLY},${CIFS_LIVENESS},${opts},${CIFS_SYSTEMD_OPTS}  0  0"
   sed -i "\|[[:space:]]${mp}[[:space:]].*cifs|d" "$fstab" 2>/dev/null || true
   printf '%s\n' "$line" >> "$fstab"
   if mount | grep -qE "[[:space:]]${mp}[[:space:]]"; then
@@ -728,22 +804,57 @@ cifs_is_mounted() {
 # cifs_find_mdrive_subdir SERVER USERS_BASE USERNAME CREDS_FILE UID GID CACHE_FILE
 # Locates the user's personal M-Drive folder by test-mounting
 # USERS_BASE/Users0..Users9/USERNAME, honouring a cache file. Echoes the
-# matching subdir (e.g. "Users7") on stdout and returns 0; returns 1 if none.
+# matching subdir (e.g. "Users7") on stdout and returns 0; returns 1 if none,
+# 2 as soon as the server refuses the login (see cifs_test_mount).
 cifs_find_mdrive_subdir() {
   local server="$1" base="$2" user="$3" creds="$4" uid="$5" gid="$6" cache="$7"
-  local d cached
+  local d cached rc
   if [[ -f "$cache" ]]; then
     cached="$(cat "$cache")"
-    if cifs_test_mount "$server" "${base}/${cached}/${user}" "$creds" "$uid" "$gid"; then
+    rc=0; cifs_test_mount "$server" "${base}/${cached}/${user}" "$creds" "$uid" "$gid" || rc=$?
+    [[ $rc -eq 2 ]] && return 2
+    if [[ $rc -eq 0 ]]; then
       printf '%s' "$cached"; return 0
     fi
   fi
   for d in Users0 Users1 Users2 Users3 Users4 Users5 Users6 Users7 Users8 Users9; do
-    if cifs_test_mount "$server" "${base}/${d}/${user}" "$creds" "$uid" "$gid"; then
+    rc=0; cifs_test_mount "$server" "${base}/${d}/${user}" "$creds" "$uid" "$gid" || rc=$?
+    [[ $rc -eq 2 ]] && return 2
+    if [[ $rc -eq 0 ]]; then
       mkdir -p "$(dirname "$cache")"
       printf '%s' "$d" > "$cache"
       chown -R "$uid:$gid" "$(dirname "$cache")"
       printf '%s' "$d"; return 0
+    fi
+  done
+  return 1
+}
+
+# cifs_find_mdrive_path SERVER SHARE USERNAME CREDS_FILE UID GID CACHE_FILE
+# AIT's M-drev, i den rækkefølge AIT-supporten selv leder: SHARE/<bruger>,
+# så SHARE/users1..users15/<bruger> og til sidst SHARE/users0/<bruger>, alle
+# med DFS slået til. Den sidst fundne sti gemmes i CACHE_FILE og prøves først.
+# Skriver stien (fx "users/users7/mpark") og giver 0; 1 hvis den ikke findes,
+# 2 straks serveren afviser login'et.
+cifs_find_mdrive_path() {
+  local server="$1" share="$2" user="$3" creds="$4" uid="$5" gid="$6" cache="$7"
+  local cand rc i
+  local -a cands=()
+  if [[ -s "$cache" ]]; then
+    cands+=("$(cat "$cache")")
+  fi
+  cands+=("${share}/${user}")
+  for i in {1..15} 0; do
+    cands+=("${share}/users${i}/${user}")
+  done
+  for cand in "${cands[@]}"; do
+    rc=0; cifs_test_mount "$server" "$cand" "$creds" "$uid" "$gid" "$CIFS_DFS_OPTS" || rc=$?
+    [[ $rc -eq 2 ]] && return 2
+    if [[ $rc -eq 0 ]]; then
+      mkdir -p "$(dirname "$cache")"
+      printf '%s' "$cand" > "$cache"
+      chown -R "$uid:$gid" "$(dirname "$cache")" 2>/dev/null || true
+      printf '%s\n' "$cand"; return 0
     fi
   done
   return 1

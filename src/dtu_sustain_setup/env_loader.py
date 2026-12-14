@@ -32,6 +32,10 @@ KNOWN_VARS: tuple[str, ...] = (
     # ingen terminal. Disse to er dets ikke-interaktive svar.
     "DTU_LUKS_DEVICE",
     "DTU_TPM2_REBIND",
+    # AIT's O-drev: institutmappen under Department, fx "ADM/IT". Tom = intet
+    # O-drev. Den kan ikke stå i profilen, fordi én supporter dækker flere
+    # institutter.
+    "DTU_AIT_O_PATH",
 )
 
 # Variables that should never be displayed in their entirety.

@@ -11,6 +11,8 @@ change — when it is not interleaved with the code that starts the process.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PyQt6.QtWidgets import QInputDialog, QLineEdit, QMessageBox, QWidget
 
 from .input_dialog import (
@@ -186,3 +188,56 @@ def collect_batch_credentials(
         return {"DTU_USERNAME": user}
 
     return {}
+
+
+# ── AIT's O-drev ─────────────────────────────────────────────────────────────
+#
+# O-drevet ligger under Department/<institut>[/<mappe>] på AIT's DFS-rod. Det
+# kan ikke stå i profilen, fordi én AIT-supporter dækker flere institutter, så
+# brugeren skriver det selv. Svaret går til qdrive.sh som DTU_AIT_O_PATH.
+
+DRIVES_CONF = Path("/etc/dtu-setup/drives.conf")
+AIT_O_PREFIX = "Department/"
+
+
+def needs_ait_o_path(department: str, module_ids) -> bool:
+    """Skal der spørges om institutmappen før denne kørsel?"""
+    return department == "ait" and "qdrive" in module_ids
+
+
+def _last_o_path(drives_conf: Path) -> str:
+    """Det, der blev valgt sidst, uden Department/ foran."""
+    try:
+        lines = drives_conf.read_text().splitlines()
+    except OSError:
+        return ""
+    for line in reversed(lines):
+        if line.startswith("O_SHARE="):
+            value = line.split("=", 1)[1]
+            return value[len(AIT_O_PREFIX):] if value.startswith(AIT_O_PREFIX) else ""
+    return ""
+
+
+def ask_ait_o_path(
+    parent: QWidget | None,
+    overrides: dict[str, str],
+    drives_conf: Path = DRIVES_CONF,
+) -> str | None:
+    """Institutmappen til O-drevet, "" for intet O-drev, None hvis annulleret.
+
+    En env-fil, der allerede har svaret, spørger ikke igen.
+    """
+    if "DTU_AIT_O_PATH" in overrides:
+        return overrides["DTU_AIT_O_PATH"].strip()
+    text, ok = QInputDialog.getText(
+        parent,
+        "Network Drives – O-Drive",
+        "Which institute folder should the O-Drive open?\n\n"
+        "Type the folder under Department, for example ADM or ADM/IT.\n"
+        "Leave it empty if you do not want an O-Drive.",
+        QLineEdit.EchoMode.Normal,
+        _last_o_path(drives_conf),
+    )
+    if not ok:
+        return Cancelled
+    return text.strip()

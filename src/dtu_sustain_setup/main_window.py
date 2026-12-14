@@ -38,7 +38,12 @@ from .error_dialog import ErrorDialog
 from .input_dialog import DomainJoinDialog
 from .module_runner import ModuleRunner
 from .modules import MODULES, ModuleDef
-from .prompts import collect_batch_credentials, collect_module_env
+from .prompts import (
+    ask_ait_o_path,
+    collect_batch_credentials,
+    collect_module_env,
+    needs_ait_o_path,
+)
 from .theme import palette
 
 
@@ -492,6 +497,11 @@ class MainWindow(QMainWindow):
             return
 
         env_vars["DTU_DEPARTMENT"] = self._dept_combo.currentData()
+        if needs_ait_o_path(env_vars["DTU_DEPARTMENT"], [mod.id]):
+            o_path = ask_ait_o_path(self, self._env_overrides)
+            if o_path is None:
+                return
+            env_vars["DTU_AIT_O_PATH"] = o_path
         self._set_running(True)
         self.statusBar().showMessage(f"Running: {mod.title}...")
         self._runner.run(
@@ -603,6 +613,12 @@ class MainWindow(QMainWindow):
         if collected is None:
             return
         shared_env.update(collected)
+
+        if needs_ait_o_path(shared_env["DTU_DEPARTMENT"], [m.id for m in user_modules]):
+            o_path = ask_ait_o_path(self, self._env_overrides)
+            if o_path is None:
+                return
+            shared_env["DTU_AIT_O_PATH"] = o_path
 
         self._batch.start(user_modules, shared_env, is_admin_run=False)
         self._run_next_queued()
