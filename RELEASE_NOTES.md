@@ -25,6 +25,34 @@
   hook'en kører på et net uden Qumulo. Før faldt de tilbage til DFS-roden, hvor
   P-drevet fejler med "permission denied".
 
+- **Opsætningen ved første login satte hverken drev, printere eller WiFi op
+  på 26.04.** Tre fejl oven i hinanden: root måtte ikke skrive i loggen, som
+  brugeren havde oprettet i `/tmp` (Ubuntus `fs.protected_regular`), så
+  modulet startede aldrig. Scriptet stoppede derefter uden at vise en
+  fejlbesked. Og fremdriftsbjælken kunne ikke lukke sig selv, fordi `qdbus`
+  hedder `qdbus6` på 26.04, så det lignede, at det hele hang.
+- **"Run all admin modules" stoppede ved TPM2 Re-bind** på nye maskiner med
+  "'clevis' is missing". Re-bind er kun til efter en firmware-opdatering og
+  køres ikke længere i batchen. På en disk uden TPM-binding sagde modulet
+  desuden "Every binding works"; nu siger det, at der ingen binding er, og
+  henviser til TPM2 Auto-Unlock.
+
+### Nyt
+
+- **`scripts/standalone/dtu-install-check.sh`** tjekker en ny installation og
+  skriver én tekstfil: disk og kryptering (også om der ligger en nøglefil på
+  `/boot`), pakker, DTU-opsætning, domæne og drev. Kan også køres i
+  live-sessionen, hvor den samler installerens log.
+- **`scripts/standalone/dtu-drives-diag.sh`** samler alt til fejlfinding af
+  netværksdrev. Den tester konto og adgang med brugerens Kerberos-billet, så
+  den ikke giver forkerte login-forsøg, og den slår op i AD, om kontoen er
+  spærret.
+
+**For support:** står der "Could not close encrypted partition on the target
+system" til sidst i en installation, og står der `cryptsetup", "close", ""`
+lige før i installerens log, så er installationen færdig. Det er en kendt
+fejl i Kubuntus installer, og installationstjekket genkender den.
+
 ### Sikkerhed
 
 - **Domænebrugere kunne installere enhver lokal pakkefil uden adgangskode,**
