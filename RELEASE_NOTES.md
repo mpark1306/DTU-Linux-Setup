@@ -1,4 +1,10 @@
-## Ikke udgivet endnu
+## v1.9.5 (15. december 2026)
+
+**AIT-drevene er ikke testet mod AIT's server før udgivelsen.** M- og
+O-drevet til AIT er bygget om efter AIT-supportens egne scripts (se "Nyt"),
+og testene kører mod en efterlignet server. Testen på en rigtig AIT-maskine
+kommer efter udgivelsen. Virker drevene ikke på en AIT-maskine, så meld det
+med `scripts/standalone/dtu-drives-diag.sh`'s rapport.
 
 ### Rettet
 
